@@ -25,6 +25,7 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -48,6 +49,7 @@ public class MainActivity extends Activity {
 
     private ImageView banner, logo;
     private TextView name, start, pick, note;
+    private File iso;
     private int rounds;     /* (a search for each showing: an older one's answer dropped) */
     private String artOf;   /* the image whose picture is up */
 
@@ -300,6 +302,7 @@ public class MainActivity extends Activity {
     }
 
     private void ready(File iso, String what) {
+        this.iso = iso;
         start.setText("Mulai");
         start.setAlpha(iso != null ? 1.0f : 0.45f);
         start.setOnClickListener(iso != null ? v -> play(iso.getAbsolutePath()) : null);
@@ -317,6 +320,16 @@ public class MainActivity extends Activity {
         smooth.setChecked(smooth());
         smooth.setOnCheckedChangeListener((v, on) -> settings().edit().putBoolean("smooth", on).apply());
         list.addView(smooth);
+        Button tour = new Button(this);
+        tour.setText("Cek semua cutscene (beberapa menit)");
+        tour.setEnabled(iso != null);
+        tour.setOnClickListener(v -> play("--eval", "game:scene-tour", iso.getAbsolutePath()));
+        list.addView(tour);
+        TextView tourNote = new TextView(this);
+        tourNote.setText("Semua shot cutscene digambar satu per satu tanpa suara. Yang ruangannya hilang dicatat di log. "
+                + "Tunggu sampai tulisan SELESAI, tutup game, lalu buka lagi Pengaturan dan ketuk Salin log.");
+        tourNote.setTextSize(13);
+        list.addView(tourNote);
         TextView log = new TextView(this);
         log.setText(log(3000));
         log.setTextSize(11);

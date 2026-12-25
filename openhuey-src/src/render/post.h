@@ -67,9 +67,15 @@ void post_soft_end(void);
  * on its display values, and the scene's target is current again */
 int post_shade_begin(void);
 void post_shade_end(void);
-/* the scene's own colour at n places (0..1 across, 0..1 up), after post_finish: r g b each - for the
- * picture check; the GPU is waited for */
-void post_probe(const float *at, int n, float *rgb);
+/* how many of n places (0..1 across, 0..1 up) nothing opaque is drawn on - for the picture check. Now,
+ * whatever is drawn so far (the GPU is waited for; -1: can't, multisampled) ... */
+int post_probe(const float *at, int n);
+/* ... or asked for at a picture's end (after post_finish) and taken some pictures later: nothing waits */
+#define PROBE_MOST 32
+#define PROBE_EMPTY 8.0f   /* the scene is cleared to an alpha well over this, and all drawn opaque is far under: told apart by it */
+void post_probe_ask(const float *at, int n);
+int post_probe_take(int *empty);   /* (of how many; 0 none asked for) */
+void post_split(void);             /* the scene drawn so far given to the GPU, and gone on with */
 void post_finish(const PostCamera *cam, const RenderSettings *s, int x, int y, int w, int h, float time);
 
 #endif

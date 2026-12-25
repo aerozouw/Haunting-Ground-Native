@@ -157,13 +157,17 @@ void render_mesh_ps2_clip(int on);
  * bars: engine_proj; else 1): the clip bands are the PS2 picture's, not the screen's */
 void render_zoom(float zoom);
 void render_ps2_bands(const Mat4 *proj, float zoom, float *x, float *y);
-/* the vertices of the mesh the next render_mesh draws (as uploaded): the clip test is then made
- * here and what it rejects never sent. For that one draw; the GPU's own test otherwise */
+/* the vertices of the mesh the next render_mesh draws (as uploaded): for that one draw */
 void render_mesh_corners(const MeshVertex *v);
-/* how careful the drawing is with a GPU that loses the room (the picture check, main.c check_picture):
- * 0 as it should be; 1 no multisampling; 2 nor shadows on the room; 3 and its solid part twice */
-extern int gRenderCare;
-extern int gRenderKept;   /* triangles sent that way (the picture check: main.c) */
+/* how a room's solid part is drawn, should a GPU lose it (main.c check_picture): 0 as it should be -
+ * else these, together or alone. ROOM_SPLIT: the GPU given what is drawn so far before the
+ * characters; ROOM_LATE: the room after the characters, not before; ROOM_PLAIN: by a program of a
+ * few lines (no characters' shadows on it); ROOM_CUT: its triangles rejected and cut to the screen here */
+enum { ROOM_SPLIT = 1, ROOM_LATE = 2, ROOM_PLAIN = 4, ROOM_CUT = 8 };
+extern int gRoomWay;
+unsigned int render_gl_error(void);   /* the last one the GL has to tell (0 none) */
+extern int gRenderKept;   /* the triangles sent, of the room and the rest */
+extern void (*gRenderTrace)(int draw);   /* called after each solid draw of a room's (NULL: not) */
 /* what is drawn from now on is drawn after the room's fog (the original's layers: Fog_Draw's 9 or
  * $21), which then leaves it unfogged */
 void render_fog_after(int on);

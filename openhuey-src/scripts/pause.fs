@@ -47,10 +47,10 @@ end-state
 : shut ( -- )   \ back to play
     in-movie? 0= if  0 pause!  then  closed stage !  0e t f!  false at-once ! ;
 
-\ (the phone's own button, SDL's F13: a scene skipped at one tap, by the way the movie pause skips;
-\ a key or a pad still pauses first, as the original)
+\ (the phone's own button, SDL's F13: a scene skipped at one tap, by the way the movie pause skips -
+\ any scene, those too that the original doesn't let be paused the first time; a key or a pad still
+\ pauses first, as the original. What this doesn't end, main.c scene_skip does)
 104 constant skip-key
-: may-skip? ( -- flag )  movie-wanted?  on-title? 0= and  world-held state-flag? 0= and  no-pause state-flag? 0= and ;
 : skip-now ( -- )  true at-once !  0e t f!  skipping stage !  1 movie-pause  back-sound sound ;
 
 \ ---- the sound turned down as far as it is open (duck: the effects' master, the stream, the
@@ -108,7 +108,7 @@ end-state
 
 : step ( -- )
     stage @ closed = if
-        may-skip? if  scene-buttons touch-menu  skip-key key-pressed? if  skip-now exit  then  then
+        cutscene-active? if  skip-key key-pressed? if  skip-now exit  then  then
         may-pause? 0= if  exit  then
         movie-wanted? if  open-movie exit  then
         play-wanted? if  open-play  then  exit

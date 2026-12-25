@@ -613,7 +613,7 @@ void post_begin(int w, int h, int msaa, Vec3 clear) {
     glBindFramebuffer(GL_FRAMEBUFFER, target);
     glViewport(0, 0, w, h);
     glDepthMask(GL_TRUE);
-    glClearNamedFramebufferfv(target, GL_COLOR, 0, colour);
+    glClearNamedFramebufferfv(target, GL_COLOR, 0, (const float[4]){colour[0], colour[1], colour[2], PROBE_EMPTY * 8.0f});
     glClearNamedFramebufferfv(target, GL_COLOR, 1, kNoMask);
     glClearNamedFramebufferfi(target, GL_DEPTH_STENCIL, 0, depth, 0);
     if (T.ms_fbo != 0) {
@@ -1001,19 +1001,79 @@ static void tv_copy(void) {
     fullscreen(sTvFbo, w, h, sGreyProg);
 }
 
-void post_probe(const float *at, int n, float *rgb) {
-    int i;
+static void probe_at(const float *at, int i, void *to) {
+    glReadnPixels((int)(at[i * 2] * (float)(T.w - 1)), (int)(at[i * 2 + 1] * (float)(T.h - 1)), 1, 1, GL_RGBA, GL_FLOAT,
+                  4 * sizeof(float), to);
+}
 
+int post_probe(const float *at, int n) {
+    int i, empty = 0;
+
+    if (T.ms_fbo != 0) {
+        return -1;
+    }
     glNamedFramebufferReadBuffer(T.fbo, GL_COLOR_ATTACHMENT0);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, T.fbo);
     for (i = 0; i < n; i++) {
         float c[4] = {0, 0, 0, 0};
 
-        glReadnPixels((int)(at[i * 2] * (float)(T.w - 1)), (int)(at[i * 2 + 1] * (float)(T.h - 1)), 1, 1, GL_RGBA, GL_FLOAT,
-                      sizeof(c), c);
-        memcpy(&rgb[i * 3], c, 3 * sizeof(float));
+        probe_at(at, i, c);
+        empty += c[3] > PROBE_EMPTY;
     }
+    return empty;
+}
+
+static GLuint sProbeBuf;
+static int sProbeN;
+
+void post_probe_ask(const float *at, int n) {
+    int i;
+
+    n = n > PROBE_MOST ? PROBE_MOST : n;
+    if (sProbeBuf == 0) {
+        glCreateBuffers(1, &sProbeBuf);
+        glNamedBufferData(sProbeBuf, PROBE_MOST * 4 * sizeof(float), NULL, GL_STREAM_READ);
+    }
+    glNamedFramebufferReadBuffer(T.fbo, GL_COLOR_ATTACHMENT0);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, T.fbo);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, sProbeBuf);
+    for (i = 0; i < n; i++) {
+        probe_at(at, i, (void *)((size_t)i * 4 * sizeof(float)));
+    }
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    sProbeN = n;
+}
+
+int post_probe_take(int *empty) {
+    const float *c;
+    int i, n = sProbeN;
+
+    *empty = 0;
+
+    sProbeN = 0;
+    if (n == 0) {
+        return 0;
+    }
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, sProbeBuf);
+    c = glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)((size_t)n * 4 * sizeof(float)), GL_MAP_READ_BIT);
+    for (i = 0; c != NULL && i < n; i++) {
+        *empty += c[i * 4 + 3] > PROBE_EMPTY;
+    }
+    if (c != NULL) {
+        glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+    }
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    return c != NULL ? n : 0;
+}
+
+void post_split(void) {
+    GLuint scene = T.ms_fbo != 0 ? T.ms_fbo : T.fbo;
+
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);   /* (left: a GPU that draws by tiles draws them now) */
+    glFlush();
+    glBindFramebuffer(GL_FRAMEBUFFER, scene);
+    glViewport(0, 0, T.w, T.h);
 }
 
 void post_finish(const PostCamera *cam, const RenderSettings *s, int x, int y, int w, int h, float time) {

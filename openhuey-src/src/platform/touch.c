@@ -10,7 +10,7 @@
 #define ICON_SIZE 256
 
 /* where a button belongs */
-enum { IN_PLAY, IN_MENU, IN_MOVIE };
+enum { IN_PLAY, IN_MENU, IN_SCENE };
 /* a button: its icon; its place in units of the window's height, from the right edge (x < 0) or
  * the left, and from the top; its key; the bits it is there for (of touch_can / touch_menu; 0: always) */
 typedef struct TouchButton {
@@ -50,10 +50,9 @@ static const TouchButton kButtons[] = {
     {IN_MENU, ICON_LEFT, 0.20f, 0.72f, 0.078f, SDL_SCANCODE_LEFT, MENU_ARROWS},
     {IN_MENU, ICON_RIGHT, 0.52f, 0.72f, 0.078f, SDL_SCANCODE_RIGHT, MENU_ARROWS},
 
-    /* (a scene playing: skipped at one tap - pause.fs says when it can be) */
-    {IN_MENU, ICON_PAUSE, 0.13f, 0.12f, 0.065f, SDL_SCANCODE_RETURN, MENU_SCENE},
-    {IN_MENU, ICON_SKIP, -0.13f, 0.12f, 0.075f, SDL_SCANCODE_F13, MENU_SCENE},
-    {IN_MOVIE, ICON_PAUSE, 0.13f, 0.12f, 0.065f, SDL_SCANCODE_RETURN, 0},
+    /* (a scene on, whatever the scripts say of it: paused, or skipped at one tap - pause.fs, main.c scene_skip) */
+    {IN_SCENE, ICON_PAUSE, 0.13f, 0.12f, 0.065f, SDL_SCANCODE_RETURN, 0},
+    {IN_SCENE, ICON_SKIP, -0.13f, 0.12f, 0.080f, SDL_SCANCODE_F13, 0},
 };
 #define NBUTTONS (int)(sizeof(kButtons) / sizeof(kButtons[0]))
 
@@ -80,7 +79,7 @@ void touch_near(int what) { tell(&sNear, what); }
 void touch_can(int bits) { tell(&sCan, bits); }
 void touch_scene(int scene) { sScene = scene; }
 
-static int where(void) { return sMenu.left > 0 ? IN_MENU : sScene == SCENE_MOVIE ? IN_MOVIE : IN_PLAY; }
+static int where(void) { return sMenu.left > 0 ? IN_MENU : sScene != SCENE_NONE ? IN_SCENE : IN_PLAY; }
 
 static bool there(const TouchButton *b) {
     const int in = where();

@@ -58,6 +58,9 @@ start-headless                                                 \ new game at onc
     front-garden-3 debug:room!   \ (a jump: debug.fs gives her a camera)
     hewie send join-fiona ;
 
+\ the picture check's round of every cutscene (scenetour.fs), for the Android port
+: scene-tour ( -- )  scenetour:tour-spawn drop ;
+
 \ the dance party (party.fs: golems dancing in a row, Fiona and Hewie in front; for fun) - F3 frees
 \ the camera to film it
 : dance-party ( -- )  party:party-spawn ;

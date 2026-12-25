@@ -27,6 +27,8 @@ typedef void (APIENTRY *HGA_GLSTENCILFUNC)(GLenum, GLint, GLuint);
 typedef void (APIENTRY *HGA_GLSTENCILOP)(GLenum, GLenum, GLenum);
 typedef void (APIENTRY *HGA_GLVIEWPORT)(GLint, GLint, GLsizei, GLsizei);
 typedef void (APIENTRY *HGA_GLGETINTEGERV)(GLenum, GLint *);
+typedef void (APIENTRY *HGA_GLFLUSH)(void);
+typedef GLenum (APIENTRY *HGA_GLGETERROR)(void);
 
 /* the functions in GL 3.3 core, used as they are on both paths: X(type, name) */
 #define GL_CORE_FUNCTIONS(X) \
@@ -71,6 +73,11 @@ typedef void (APIENTRY *HGA_GLGETINTEGERV)(GLenum, GLint *);
     X(HGA_GLPOLYGONOFFSET, glPolygonOffset)                                    \
     X(HGA_GLSTENCILFUNC, glStencilFunc)                                        \
     X(HGA_GLSTENCILOP, glStencilOp)                                            \
+    X(PFNGLBINDBUFFERPROC, glBindBuffer)                                       \
+    X(PFNGLMAPBUFFERRANGEPROC, glMapBufferRange)                               \
+    X(PFNGLUNMAPBUFFERPROC, glUnmapBuffer)                                     \
+    X(HGA_GLFLUSH, glFlush)                                                    \
+    X(HGA_GLGETERROR, glGetError)                                              \
     X(HGA_GLVIEWPORT, glViewport)
 
 /* the 4.1 - 4.5 functions: the driver's on the 4.6 path, gl.c's fallbacks on the 3.3 one */
@@ -137,6 +144,11 @@ GL_DSA_FUNCTIONS(GL_DECLARE)
 #define glStencilFunc p_glStencilFunc
 #define glStencilOp p_glStencilOp
 #define glViewport p_glViewport
+#define glBindBuffer p_glBindBuffer
+#define glMapBufferRange p_glMapBufferRange
+#define glUnmapBuffer p_glUnmapBuffer
+#define glFlush p_glFlush
+#define glGetError p_glGetError
 #define glCreateShader p_glCreateShader
 #define glShaderSource p_glShaderSource
 #define glCompileShader p_glCompileShader

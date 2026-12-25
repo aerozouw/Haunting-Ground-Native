@@ -703,7 +703,14 @@ static void draw_layer(Engine *e, const Mat4 *vp, const Mat4 *view, int layer) {
     int i;
 
     render_fog_after(fog_after(layer));
-    room_draw_layer(&e->room, vp, layer);
+    if (layer != 1 || !(gRoomWay & ROOM_LATE)) {
+        room_draw_layer(&e->room, vp, layer);
+    }
+    if (layer == 0x18 && (gRoomWay & ROOM_LATE)) {   /* (the last before what is seen through) */
+        render_fog_after(fog_after(1));
+        room_draw_layer(&e->room, vp, 1);
+        render_fog_after(fog_after(layer));
+    }
     for (i = 0; i < MAX_ACTORS; i++) {
         if (e->actors[i].used && actor_layer(&e->actors[i]) == layer && layer != 0x1C) {
             draw_actor(e, &e->actors[i], vp);
@@ -785,66 +792,253 @@ static void hold_picture(void) {
     }
 }
 
-/* the picture check: a phone's GPU has lost the whole of a room from some cameras - its solid part, what
- * is drawn after it there - with no error said. So a few pictures after the view cuts, places where the
- * room's solid triangles are drawn are read back from the scene: all still the background, the room is
- * lost. That is written in the log with what the view was, and the drawing made more careful a step at
- * a time (gRenderCare) till it is seen; the log then says which step did it */
+/* the picture check: a phone's GPU has lost the whole solid part of a room from some cameras - the
+ * characters and what is seen through left on the bare background - with no error said. So a few
+ * pictures after the view cuts, places where the room's solid triangles are drawn are read back from
+ * the scene (asked for, and taken pictures later: nothing waits for them). Half still bare (the clear's own
+ * alpha there: post.h PROBE_EMPTY): the room is lost. The log then has the view, one picture read at each step of its drawing - where
+ * in it the room goes - and the other ways of drawing the room (gRoomWay) are tried in turn till it
+ * is seen; the one that did it is kept. The tour of the scenes (scripts/scenetour.fs) asks for a
+ * check of each shot itself */
 #define CHECK_ACROSS 6
 #define CHECK_DOWN 4
-#define CHECKS_MOST 120
-static void check_picture(Engine *e, const RoomView *v) {
-    static Vec3 last;
-    static float yaw;
-    static int wait = -1, checks, lost_before;
-    float at[CHECK_ACROSS * CHECK_DOWN * 2], rgb[CHECK_ACROSS * CHECK_DOWN * 3];
-    int i, n = 0, empty = 0;
+#define CHECK_A_PICTURE 3
+#define CHECKS_SAID 150
+#define TRACES 10
+#define HOPELESS 4
+static const struct { int way; const char *name; } kWays[] = {
+    {0, "normal"},
+    {ROOM_SPLIT, "split"},
+    {ROOM_LATE, "late"},
+    {ROOM_CUT, "cut"},
+    {ROOM_PLAIN | ROOM_CUT, "plain+cut"},
+    {ROOM_PLAIN | ROOM_CUT | ROOM_LATE | ROOM_SPLIT, "plain+cut+late+split"},
+};
+#define WAYS (int)(sizeof(kWays) / sizeof(kWays[0]))
 
-    if (vec3_len(vec3_sub(e->camera.pos, last)) > 40.0f || fabsf(turned(yaw, e->camera.yaw)) > 0.5f) {
-        wait = 6;
+static struct {
+    float at[CHECK_ACROSS * CHECK_DOWN * 2];
+    int n, next;       /* the places found; the next to look at */
+    int wait;          /* pictures till asked for (0: now; -1 not), */
+    int taking;        /* ... and till taken */
+    int way, tried;    /* the way in use; how many have been for this view */
+    int hopeless;      /* views none of them did it for (HOPELESS: no more tried) */
+    int state;         /* for the tour: CHECK_* */
+    int said, traces;
+    int tracing, every, stage_n;
+    char stages[400];
+} sCheck = {.wait = -1};
+enum { CHECK_BUSY, CHECK_SEEN, CHECK_LOST, CHECK_NOTHING, CHECK_MENDED };
+
+static struct { int views, lost, mended, nothing, by[WAYS]; } sTour;   /* (scripts/scenetour.fs) */
+
+/* (a picture being traced) how many places are empty now, said of this step of the drawing */
+static void trace_step(const char *what, int k) {
+    size_t len = strlen(sCheck.stages);
+
+    if (sCheck.tracing) {
+        snprintf(sCheck.stages + len, sizeof(sCheck.stages) - len, " %s%X:%d", what, (unsigned)k, post_probe(sCheck.at, sCheck.n));
     }
-    last = e->camera.pos;
-    yaw = e->camera.yaw;
-    if (wait < 0 || --wait >= 0 || checks >= CHECKS_MOST || e->room.id < 0 || e->black_frame) {
-        return;
+}
+static void trace_draw(int i) {   /* (a room is hundreds of draws: a dozen of them looked at) */
+    if (sCheck.stage_n++ % sCheck.every == 0) {
+        trace_step("d", i);
     }
-    for (i = 0; i < CHECK_ACROSS * CHECK_DOWN; i++) {
+}
+
+static void check_ask(Engine *e, const RoomView *v) {
+    int n = sCheck.next == 0 ? 0 : sCheck.n, i = sCheck.next, end = i + CHECK_A_PICTURE;
+
+    for (; i < end && i < CHECK_ACROSS * CHECK_DOWN; i++) {   /* (a few a picture: the room's every triangle is gone through) */
         float x = ((float)(i % CHECK_ACROSS) + 0.5f) / CHECK_ACROSS, y = ((float)(i / CHECK_ACROSS) + 0.5f) / CHECK_DOWN;
 
         if (room_solid_at(&e->room, v, x * 2.0f - 1.0f, y * 2.0f - 1.0f) >= 1) {
-            at[n * 2] = x;
-            at[n * 2 + 1] = y;
+            sCheck.at[n * 2] = x;
+            sCheck.at[n * 2 + 1] = y;
             n++;
         }
     }
-    if (n < 6) {   /* (little of the room there to see) */
+    sCheck.n = n;
+    sCheck.next = i < CHECK_ACROSS * CHECK_DOWN ? i : 0;
+    if (sCheck.next != 0) {
+        sCheck.wait = 0;
         return;
     }
-    checks++;
-    post_probe(at, n, rgb);
-    for (i = 0; i < n; i++) {
-        const float bg[3] = {powf(e->clear.x, 2.2f), powf(e->clear.y, 2.2f), powf(e->clear.z, 2.2f)};
+    if (n < 6) {   /* (little of the room there to see) */
+        sCheck.state = CHECK_NOTHING;
+        return;
+    }
+    post_probe_ask(sCheck.at, n);
+    sCheck.taking = 3;
+}
 
-        empty += fabsf(rgb[i * 3] - bg[0]) < 1e-4f && fabsf(rgb[i * 3 + 1] - bg[1]) < 1e-4f && fabsf(rgb[i * 3 + 2] - bg[2]) < 1e-4f;
+static void check_take(Engine *e) {
+    int empty, n = post_probe_take(&empty), say = sCheck.said < CHECKS_SAID;
+
+    if (n == 0) {
+        sCheck.state = CHECK_NOTHING;
+        return;
     }
-    if (empty * 10 >= n * 8) {
-        fprintf(stderr, "check: room %03X NOT SEEN (%d of %d places empty), care %d, scene %d frame %d, eye %.0f %.0f %.0f yaw %.2f "
-                "pitch %.2f fov %.2f, near %g far %g, %d triangles, %d blockers, fog %d, dof %d\n",
-                (unsigned)e->room.id, empty, n, gRenderCare, cutscene_active(), cutscene_frame(), e->camera.pos.x, e->camera.pos.y,
-                e->camera.pos.z, e->camera.yaw, e->camera.pitch, e->camera.fov, e->camera.znear, e->camera.zfar, gRenderKept,
-                e->nblockers, gRoomLook.has_fog, gRoomLook.has_dof);
-        if (gRenderCare < 3) {
-            gRenderCare++;
-            wait = 4;
+    if (empty * 2 < n) {
+        if (sCheck.tried > 0 && say) {
+            fprintf(stderr, "check: room %03X seen again, way %s (%d of %d empty)\n", (unsigned)e->room.id, kWays[sCheck.way].name, empty, n);
+        } else if (say && (sCheck.said < 12 || sCheck.said % 10 == 0)) {
+            fprintf(stderr, "check: room %03X seen, way %s, %d of %d empty, scene %d frame %d, %d triangles\n", (unsigned)e->room.id,
+                    kWays[sCheck.way].name, empty, n, cutscene_active(), cutscene_frame(), gRenderKept);
         }
-        lost_before = 1;
-    } else if (lost_before) {
-        fprintf(stderr, "check: room %03X seen again with care %d (%d of %d places empty)\n", (unsigned)e->room.id, gRenderCare, empty, n);
-        lost_before = 0;
-    } else if (checks <= 12 || checks % 10 == 0 || empty > 0) {
-        fprintf(stderr, "check: room %03X seen, care %d, %d of %d places empty, scene %d, %d triangles\n", (unsigned)e->room.id,
-                gRenderCare, empty, n, cutscene_active(), gRenderKept);
+        sCheck.said++;
+        sCheck.state = sCheck.tried > 0 ? CHECK_MENDED : CHECK_SEEN;
+        sCheck.tried = 0;
+        return;
     }
+    if (say) {
+        fprintf(stderr, "check: room %03X LOST (%d of %d empty), way %s, scene %d frame %d, eye %.1f %.1f %.1f yaw %.3f pitch %.3f roll %.2f "
+                "fov %.2f, near %g far %g, %d triangles, %d draws, fog %d early %d, dof %d, samples %d, gl error %X\n",
+                (unsigned)e->room.id, empty, n, kWays[sCheck.way].name, cutscene_active(), cutscene_frame(), e->camera.pos.x,
+                e->camera.pos.y, e->camera.pos.z, e->camera.yaw, e->camera.pitch, e->camera.roll, e->camera.fov, e->camera.znear,
+                e->camera.zfar, gRenderKept, e->room.mesh.nd, gRoomLook.has_fog, gRoomLook.fog_early, gRoomLook.has_dof,
+                post_samples(), render_gl_error());
+    }
+    sCheck.said++;
+    if (sCheck.traces < TRACES && sCheck.tried == 0) {
+        sCheck.traces++;
+        sCheck.tracing = 1;   /* (the next picture) */
+    }
+    sCheck.tried++;
+    if (sCheck.hopeless >= HOPELESS || sCheck.tried >= WAYS) {
+        if (sCheck.hopeless < HOPELESS) {
+            fprintf(stderr, "check: no way of drawing it shows the room\n");
+            sCheck.hopeless++;
+        }
+        sCheck.way = 0;
+        sCheck.state = CHECK_LOST;
+        sCheck.tried = 0;
+    } else {
+        sCheck.way = (sCheck.way + 1) % WAYS;
+        sCheck.wait = 3;
+    }
+}
+
+static void check_picture(Engine *e, const RoomView *v) {
+    static Vec3 last;
+    static float yaw;
+
+    if (sCheck.tracing) {
+        gRenderTrace = NULL;
+        sCheck.tracing = 0;
+        fprintf(stderr, "check: traced, places empty after each step:%s\n", sCheck.stages);
+    }
+    if (vec3_len(vec3_sub(e->camera.pos, last)) > 40.0f || fabsf(turned(yaw, e->camera.yaw)) > 0.5f) {
+        sCheck.wait = 3;
+        sCheck.taking = sCheck.tried = sCheck.next = 0;
+        sCheck.state = CHECK_BUSY;
+    }
+    last = e->camera.pos;
+    yaw = e->camera.yaw;
+    if (sCheck.taking > 0) {
+        if (--sCheck.taking == 0) {
+            check_take(e);
+        }
+    } else if (sCheck.wait >= 0 && --sCheck.wait < 0) {
+        if (e->room.id < 0 || e->black_frame) {
+            sCheck.wait = 0;
+        } else {
+            check_ask(e, v);
+        }
+    }
+    gRoomWay = kWays[sCheck.way].way;
+}
+
+/* the skip button's scene still on a second after the tap (its script didn't take it): its movie is
+ * closed under it, or without one it is put at its end, which ends any scene as if played out */
+static void scene_skip(Engine *e) {
+    static int left;
+
+    if (!cutscene_active()) {
+        left = 0;
+        return;
+    }
+    if (e->input.pressed[SDL_SCANCODE_F13]) {
+        left = left > 0 ? left : TICKS_PER_SECOND;
+        fprintf(stderr, "skip: tapped at frame %d\n", cutscene_frame());
+    }
+    if (left > 0 && --left == 0) {
+        fprintf(stderr, "skip: the scene ended from outside\n");
+        movie_close();
+        cutscene_set_frame(cutscene_length());
+    }
+}
+
+/* ( -- ) this view checked now; ( -- state ) how that went: CHECK_* */
+static void p_check_view(Forth *f, Word *w) {
+    (void)f; (void)w;
+    sCheck.wait = 3;
+    sCheck.taking = sCheck.tried = sCheck.next = sCheck.state = sCheck.way = 0;   /* (the normal way first, each time) */
+    sCheck.hopeless = sTour.lost > 8 && sTour.mended == 0 ? HOPELESS : 0;   /* (the ways tried in vain long enough) */
+}
+static void p_check_state(Forth *f, Word *w) { (void)w; forth_push(f, sCheck.state); }
+static void p_scene_length(Forth *f, Word *w) { (void)w; forth_push(f, cutscene_length()); }
+
+/* ( addr len shot -- ) (the tour) the view checked, of that scene's shot, counted and shown */
+static void p_check_tally(Forth *f, Word *w) {
+    int shot = (int)forth_pop(f), n = (int)forth_pop(f);
+    const char *name = (const char *)forth_pop(f);
+
+    (void)w;
+    sTour.views++;
+    if (sCheck.state == CHECK_LOST || sCheck.state == CHECK_MENDED) {
+        sTour.lost++;
+        sTour.mended += sCheck.state == CHECK_MENDED;
+        sTour.by[sCheck.way] += sCheck.state == CHECK_MENDED;
+        fprintf(stderr, "tour: room %03X %.*s shot %d frame %d LOST, %s\n", (unsigned)gEngine.room.id, n, name, shot, cutscene_frame(),
+                sCheck.state == CHECK_MENDED ? kWays[sCheck.way].name : "no way shows it");
+    } else {
+        sTour.nothing += sCheck.state != CHECK_SEEN;
+    }
+    snprintf(gEngine.hud, sizeof(gEngine.hud), "Cek cutscene: ruang %03X %.*s shot %d - %d dicek, %d hilang, %d pulih", (unsigned)gEngine.room.id, n, name,
+             shot, sTour.views, sTour.lost, sTour.mended);
+}
+
+/* the way the tour found best, kept for the next plays: its number in the user folder's room-way */
+static void way_path(char *path, size_t size) { snprintf(path, size, "%sroom-way", disc_user_dir()); }
+static void way_read(void) {
+    char path[1024];
+    FILE *fp;
+    int k = 0;
+
+    way_path(path, sizeof(path));
+    fp = fopen(path, "r");
+    if (fp != NULL) {
+        if (fscanf(fp, "%d", &k) == 1 && k > 0 && k < WAYS) {
+            sCheck.way = k;
+            fprintf(stderr, "check: rooms drawn the way the tour kept: %s\n", kWays[k].name);
+        }
+        fclose(fp);
+    }
+}
+
+/* ( -- ) the tour over */
+static void p_check_total(Forth *f, Word *w) {
+    char path[1024];
+    FILE *fp;
+    int k, best = 0;
+
+    (void)f; (void)w;
+    fprintf(stderr, "tour: OVER: %d views, %d lost, %d mended, %d with too little room to tell; by way:", sTour.views, sTour.lost, sTour.mended,
+            sTour.nothing);
+    for (k = 1; k < WAYS; k++) {
+        fprintf(stderr, " %s %d", kWays[k].name, sTour.by[k]);
+        best = sTour.by[k] > sTour.by[best] ? k : best;
+    }
+    fprintf(stderr, "\n");
+    way_path(path, sizeof(path));
+    fp = fopen(path, "w");
+    if (fp != NULL) {
+        fprintf(fp, "%d\n", best);
+        fclose(fp);
+    }
+    sCheck.way = best;
+    snprintf(gEngine.hud, sizeof(gEngine.hud), "SELESAI: %d dicek, %d hilang, %d pulih. Tutup game, lalu Salin log.", sTour.views, sTour.lost, sTour.mended);
 }
 
 static void draw(Engine *e) {
@@ -885,14 +1079,25 @@ static void draw(Engine *e) {
     gRenderKept = 0;
     rv = room_view(&proj, &view, e->camera.pos, e->camera.znear, e->camera.zfar, engine_zoom(e));
     use_blockers(e, &rv);
+    if (sCheck.tracing) {
+        const int nd = e->room.mesh.nd;
+
+        sCheck.stages[0] = 0;
+        sCheck.stage_n = 0;
+        sCheck.every = nd > 12 ? nd / 12 : 1;
+        gRenderTrace = trace_draw;
+    }
     for (layer = 0; layer < 0x1E; layer++) {   /* the room's layers and the characters' in order */
         draw_layer(e, &vp, &view, layer);
-        if (layer == 9 && gRenderCare >= 3) {
-            render_fog_after(0);
-            room_draw_layer(&e->room, &vp, 1);
+        if (layer == 1 && (gRoomWay & ROOM_SPLIT)) {
+            post_split();
+        }
+        if (layer == 1 || layer == 9 || layer == 0xA || layer == 0x18 || layer == 0x19) {
+            trace_step("layer ", layer);
         }
     }
     draw_reflections(e, &proj, &view, &vp);
+    trace_step("reflections ", 0);
     for (layer = 0x1E; layer < LAST_LAYER; layer++) {   /* (the later layers: in front of a reflection over everything) */
         draw_layer(e, &vp, &view, layer);
     }
@@ -928,8 +1133,10 @@ static void draw(Engine *e) {
         }
         post_shine_end();
     }
+    trace_step("scene ", 0);
 the_2d:
     render_post();
+    trace_step("post ", 0);
     if (e->alone <= 0) {
         check_picture(e, &rv);
     }
@@ -1008,6 +1215,11 @@ static void start_scripts(Engine *e, int hidden) {
     forth_set_effect(e->forth, forth_prim(e->forth, "touch-can", p_touch_can), "( bits -- )");
     forth_set_effect(e->forth, forth_prim(e->forth, "touch-shows?", p_touch_shows), "( key -- flag )");
     forth_set_effect(e->forth, forth_prim(e->forth, "touch-forget", p_touch_forget), "( -- )");
+    forth_set_effect(e->forth, forth_prim(e->forth, "check-view", p_check_view), "( -- )");
+    forth_set_effect(e->forth, forth_prim(e->forth, "check-state", p_check_state), "( -- n )");
+    forth_set_effect(e->forth, forth_prim(e->forth, "check-tally", p_check_tally), "( addr len shot -- )");
+    forth_set_effect(e->forth, forth_prim(e->forth, "check-total", p_check_total), "( -- )");
+    forth_set_effect(e->forth, forth_prim(e->forth, "cutscene-length", p_scene_length), "( -- frames )");
     forth_set_effect(e->forth, forth_prim(e->forth, "error-count", p_error_count), "( -- n )");
     forth_constant(e->forth, "hidden?", hidden ? -1 : 0);   /* (no window: tests, screenshots - no title, a new game at once; --title: the title even so) */
     forth_constant(e->forth, "full-tests?", sFullTests ? -1 : 0);   /* (a full test run: the long tests too) */
@@ -1095,6 +1307,7 @@ int main(int argc, char **argv) {
 
     memset(e, 0, sizeof(*e));
     sprites_init();
+    way_read();
     platform_size(&e->width, &e->height);   /* (frames ticked before the first draw - tests, --eval - see it) */
     e->room.id = -1;
     e->camera = (Camera){vec3(0, 0, 0), 0, 0, 1.0f, 5.0f, 20000.0f, 1.0f, 0.0f};
@@ -1192,6 +1405,7 @@ int main(int argc, char **argv) {
             lag = tick_ns;
         }
         while (lag >= tick_ns - early && ticks < 4 && !(whole && early > 0 && lag < tick_ns)) {
+            scene_skip(e);
             engine_tick(e);
             memset(e->input.pressed, 0, sizeof(e->input.pressed));   /* presses count once */
             e->input.mouse_dx = e->input.mouse_dy = 0;

@@ -27,7 +27,8 @@ RenderSettings gRender = {
 };
 
 RoomLook gRoomLook;
-int gRenderKept, gRenderCare;
+int gRenderKept, gRoomWay;
+void (*gRenderTrace)(int draws);
 
 /* modes 3 / 4: a grey breathing between 0x20 and 0x80; mode 2: red with alpha between 0x80 and
  * 0xC0 - a step of 1 (or 0x10) each tick, turning at the ends */
@@ -552,9 +553,6 @@ void render_begin(int w, int h, Vec3 clear) {
     float scale = s->scale < 0.25f ? 0.25f : s->scale > 2.0f ? 2.0f : s->scale;
     const float black[4] = {0, 0, 0, 1};
 
-    if (gRenderCare >= 1) {
-        samples = 1;
-    }
     while (samples > 1 && samples > gl_max_samples()) {   /* (as many as the GPU can: 4 on older ones) */
         samples >>= 1;
     }
@@ -583,6 +581,10 @@ void render_begin(int w, int h, Vec3 clear) {
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glDisable(GL_CULL_FACE);
+}
+
+unsigned int render_gl_error(void) {
+    return glGetError();
 }
 
 int render_gl_low(void) {
@@ -1116,6 +1118,7 @@ static void draw_switches(int use_tex, const MeshDraw *x, int coverage, int rece
 /* the clip test's bands as set (render_mesh_ps2_clip), and the corners of the next mesh drawn
  * (render_mesh_corners: NULL not known) */
 static int sClip;
+static float sUnfogged;
 static float sBand[2];
 static const MeshVertex *sCorners;
 
@@ -1129,28 +1132,140 @@ static int corner_out(const float *m, const MeshVertex *v) {
     return w < R.znear || w > R.zfar || fabsf(x) > sBand[0] * w || fabsf(y) > sBand[1] * w;
 }
 
-/* a draw's triangles (first .. first + count) sent, all of them, or - its corners known and the
- * clip test on - only those it keeps, each run of them at once. Left to the shader, the rejected
- * ones cover the screen (a wall by the camera), run for each of its samples and are thrown away
- * there; on a phone's Mali GPU whole rooms went missing from the cameras that stand behind a wall */
-static void draw_triangles(const MeshVertex *v, const float *m, int first, int count) {
-    int at = first, end = first + count, from;
+/* ---- the other ways a room's solid part may be drawn (render.h ROOM_*), for a GPU that loses it ---- */
 
-    if (v == NULL) {
-        glDrawArrays(GL_TRIANGLES, first, count);
+/* the plain program: the texture times the vertex colour and no more - nothing of the mesh
+ * shader's lights, shadows, skinning or clip test in it */
+static const char *kPlainVs =
+    "#version 460 core\n"
+    "layout(location = 0) in vec3 a_pos;\n"
+    "layout(location = 1) in vec2 a_st;\n"
+    "layout(location = 2) in vec4 a_col;\n"
+    "layout(location = 0) uniform mat4 u_mvp;\n"
+    "out vec2 v_st;\n"
+    "out vec4 v_col;\n"
+    "void main() {\n"
+    "    gl_Position = u_mvp * vec4(a_pos, 1.0);\n"
+    "    v_st = a_st;\n"
+    "    v_col = a_col * (255.0 / 128.0);\n"
+    "}\n";
+#define PLAIN_FS(tail) \
+    "#version 460 core\n" \
+    "in vec2 v_st;\n" \
+    "in vec4 v_col;\n" \
+    "layout(binding = 0) uniform sampler2D u_tex;\n" \
+    "layout(location = 1) uniform int u_use_tex;\n" \
+    "layout(location = 2) uniform float u_unfogged;\n" \
+    "layout(location = 0) out vec4 o_color;\n" \
+    "layout(location = 1) out vec4 o_mask;\n" \
+    "void main() {\n" \
+    "    vec4 c = vec4(pow(max(v_col.rgb, 0.0), vec3(2.2)), v_col.a);\n" \
+    "    if (u_use_tex != 0) c *= texture(u_tex, v_st);\n" \
+    tail \
+    "    o_color = c;\n" \
+    "    o_mask = vec4(0.0, u_unfogged, 0.0, 0.0);\n" \
+    "}\n"
+static GLuint sPlain;
+
+static void plain_ready(void) {
+    if (sPlain == 0) {
+        sPlain = gl_program(kPlainVs, PLAIN_FS("    if (c.a < 1.0 / 255.0) discard;\n"), "plain room");
+    }
+}
+
+/* the triangles that show, cut here to the screen's sides: nothing reaches the GPU that the clip
+ * test rejects, nor lies or reaches outside the picture. The draws' vertices follow each other in
+ * sCut, cut[i] where they are */
+#define CUT_MOST 9   /* (a triangle cut by four planes: seven corners at most) */
+static MeshVertex *sCut;
+static int sCutN, sCutMost;
+static GpuMesh sCutMesh;
+
+static void between(MeshVertex *o, const MeshVertex *a, const MeshVertex *b, float t) {
+    int k;
+
+    o->x = a->x + (b->x - a->x) * t;
+    o->y = a->y + (b->y - a->y) * t;
+    o->z = a->z + (b->z - a->z) * t;
+    o->s = a->s + (b->s - a->s) * t;
+    o->t = a->t + (b->t - a->t) * t;
+    for (k = 0; k < 4; k++) {
+        o->rgba[k] = (uint8_t)((float)a->rgba[k] + ((float)b->rgba[k] - (float)a->rgba[k]) * t + 0.5f);
+    }
+    o->nx = a->nx;
+    o->ny = a->ny;
+    o->nz = a->nz;
+}
+
+static float side_of(const float *m, const MeshVertex *v, int side) {   /* (0 and up: inside; linear along an edge) */
+    float w = m[3] * v->x + m[7] * v->y + m[11] * v->z + m[15];
+    int r = side >> 1;
+    float p = m[r] * v->x + m[4 + r] * v->y + m[8 + r] * v->z + m[12 + r];
+
+    return side & 1 ? w + p : w - p;
+}
+
+static void cut_triangle(const float *m, const MeshVertex *v) {
+    MeshVertex a[CUT_MOST], b[CUT_MOST];
+    int n = 3, side, i;
+
+    memcpy(a, v, 3 * sizeof(*v));
+    for (side = 0; side < 4 && n >= 3; side++) {
+        float d[CUT_MOST];
+        int to = 0;
+
+        for (i = 0; i < n; i++) {
+            d[i] = side_of(m, &a[i], side);
+        }
+        for (i = 0; i < n; i++) {
+            int j = (i + 1) % n;
+
+            if (d[i] >= 0.0f) {
+                b[to++] = a[i];
+            }
+            if ((d[i] >= 0.0f) != (d[j] >= 0.0f)) {
+                between(&b[to++], &a[i], &a[j], d[i] / (d[i] - d[j]));
+            }
+        }
+        memcpy(a, b, (size_t)to * sizeof(*a));
+        n = to;
+    }
+    if (n < 3) {
         return;
     }
-    while (at + 3 <= end) {
-        while (at + 3 <= end && (corner_out(m, &v[at]) || corner_out(m, &v[at + 1]) || corner_out(m, &v[at + 2]))) {
-            at += 3;
+    if (sCutN + (n - 2) * 3 > sCutMost) {
+        int most = sCutMost > 0 ? sCutMost * 2 : 1 << 16;
+        MeshVertex *more = realloc(sCut, (size_t)most * sizeof(*more));
+
+        if (more == NULL) {
+            return;
         }
-        for (from = at; at + 3 <= end && !corner_out(m, &v[at]) && !corner_out(m, &v[at + 1]) && !corner_out(m, &v[at + 2]);
-             at += 3) {
+        sCut = more;
+        sCutMost = most;
+    }
+    for (i = 1; i + 1 < n; i++) {
+        sCut[sCutN++] = a[0];
+        sCut[sCutN++] = a[i];
+        sCut[sCutN++] = a[i + 1];
+    }
+}
+
+/* draws d[0..n) of a mesh whose corners are v made into sCutMesh; at[i], count[i]: draw i's there */
+static void cut_draws(const float *m, const MeshVertex *v, const MeshDraw *d, int n, int *at) {
+    int i, k;
+
+    sCutN = 0;
+    for (i = 0; i < n; i++) {
+        at[i] = sCutN;
+        for (k = d[i].first; k + 3 <= d[i].first + d[i].count; k += 3) {
+            if (!corner_out(m, &v[k]) && !corner_out(m, &v[k + 1]) && !corner_out(m, &v[k + 2])) {
+                cut_triangle(m, &v[k]);
+            }
         }
-        if (at > from) {
-            glDrawArrays(GL_TRIANGLES, from, at - from);
-            gRenderKept += (at - from) / 3;
-        }
+    }
+    at[n] = sCutN;
+    if (sCutN > 0) {
+        render_mesh_update(&sCutMesh, sCut, sCutN);
     }
 }
 
@@ -1181,6 +1296,7 @@ void render_mesh_ps2_clip(int on) {
 /* what is drawn from now is after the room's fog (its layer: 9 drawn early, else $21 - Fog_Draw):
  * the fog leaves it be */
 void render_fog_after(int on) {
+    sUnfogged = on ? 1.0f : 0.0f;
     glProgramUniform1f(R.mesh_prog, U_UNFOGGED, on ? 1.0f : 0.0f);
 }
 
@@ -1205,6 +1321,8 @@ void render_mesh(const GpuMesh *g, const Mat4 *mvp, const MeshDraw *d, int nd, c
                  int ntextures, const uint32_t groups[8]) {
     int i, multisampled = post_samples() > 1, faded = sTint[3] < 1.0f;
     const MeshVertex *corners = sClip ? sCorners : NULL;
+    int solid = corners != NULL && nd > 0 && d[0].part == MESH_SOLID && !d[0].blend && !d[0].additive && !faded;
+    int plain = solid && (gRoomWay & ROOM_PLAIN), cut = solid && (gRoomWay & ROOM_CUT), *cut_at = NULL;
 
     sCorners = NULL;
 
@@ -1221,11 +1339,23 @@ void render_mesh(const GpuMesh *g, const Mat4 *mvp, const MeshDraw *d, int nd, c
         set_int(&sSet.nbones, U_NBONES, g->nbones);
         glBindTextureUnit(2, R.bone_tex);
     }
-    glUseProgram(R.mesh_prog);
+    if (cut) {
+        cut_at = malloc((size_t)(nd + 1) * sizeof(*cut_at));
+        cut = cut_at != NULL;
+        if (cut) {
+            cut_draws(mvp->m, corners, d, nd, cut_at);
+        }
+    }
+    if (plain) {
+        plain_ready();
+        glProgramUniformMatrix4fv(sPlain, 0, 1, GL_FALSE, mvp->m);
+        glProgramUniform1f(sPlain, 2, sUnfogged);
+    }
+    glUseProgram(plain ? sPlain : R.mesh_prog);
     glDisable(GL_BLEND);   /* (for both targets: only the colour one ever blends) */
     glBindSampler(0, R.sampler);
     glBindTextureUnit(1, R.shadow_tex);
-    glBindVertexArray(g->vao);
+    glBindVertexArray(cut ? sCutMesh.vao : g->vao);
     /* faded as a whole, as the original's fading layers ($0F / $1A / $23: what a layer drew goes
      * back to the screen behind it by one alpha): its depth first, colour off, so that only its
      * nearest surface blends over what is behind - not its far side and insides through itself */
@@ -1242,7 +1372,7 @@ void render_mesh(const GpuMesh *g, const Mat4 *mvp, const MeshDraw *d, int nd, c
         glDepthMask(GL_TRUE);
         draw_switches(tex != 0, x, 0, 0, 0.0f);
         glBindTextureUnit(0, tex);
-        draw_triangles(corners, mvp->m, x->first, x->count);
+        glDrawArrays(GL_TRIANGLES, x->first, x->count);
     }
     glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     for (i = 0; i < nd; i++) {
@@ -1275,13 +1405,26 @@ void render_mesh(const GpuMesh *g, const Mat4 *mvp, const MeshDraw *d, int nd, c
          * draws them all in layer 6 - Model_DrawWithShadow 0x1F6870, Shadow_Queue 0x1F3530 - and takes
          * them off the screen as it ends, in the slot of layer 7 - func_001B4F30, by Renderer_LayerBegin
          * 0x1B5EC0 -; the characters come after, from layer $A (+0x152C), the layers drawn in order) */
-        draw_switches(tex != 0, x, coverage, !x->mask && !x->character && gRenderCare < 2, x->mask ? 1.0f : 0.0f);
+        if (plain) {
+            glProgramUniform1i(sPlain, 1, tex != 0);
+        } else {
+            draw_switches(tex != 0, x, coverage, !x->mask && !x->character, x->mask ? 1.0f : 0.0f);
+        }
         glBindTextureUnit(0, tex);
-        draw_triangles(corners, mvp->m, x->first, x->count);
+        if (!cut) {
+            glDrawArrays(GL_TRIANGLES, x->first, x->count);
+        } else if (cut_at[i + 1] > cut_at[i]) {
+            glDrawArrays(GL_TRIANGLES, cut_at[i], cut_at[i + 1] - cut_at[i]);
+        }
+        gRenderKept += x->count / 3;
+        if (solid && gRenderTrace != NULL) {   /* (the picture check, looking for where the room goes) */
+            gRenderTrace(i);
+        }
         if (x->mask) {
             glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         }
     }
+    free(cut_at);
     glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glBindVertexArray(0);
     glDepthMask(GL_TRUE);
