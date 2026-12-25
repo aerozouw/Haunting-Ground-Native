@@ -1,6 +1,6 @@
 #!/bin/sh
 # The experimental APK, without Gradle. Needs: ANDROID_HOME (platforms;android-36, build-tools;36.0.0),
-# NDK, SDL_SRC (SDL 3.4's source), a JDK, cmake, ninja, python3.   android/build-apk.sh OUT-DIR
+# NDK, SDL_SRC (SDL 3.4's source), FFMPEG (build-ffmpeg.sh's), a JDK, cmake, ninja, python3.   android/build-apk.sh OUT-DIR
 set -eu
 SRC=$(cd "$(dirname "$0")/.." && pwd); OUT=$1; mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 BT=$ANDROID_HOME/build-tools/36.0.0; JAR=$ANDROID_HOME/platforms/android-36/android.jar
@@ -13,6 +13,7 @@ rm -rf "$OUT/pkg" "$OUT/classes" "$OUT/dex"; mkdir -p "$OUT/pkg/lib/arm64-v8a" "
 STRIP=$(ls "$NDK"/toolchains/llvm/prebuilt/*/bin/llvm-strip)
 "$STRIP" -o "$OUT/pkg/lib/arm64-v8a/libopenhuey.so" "$OUT/hga/libopenhuey.so"
 "$STRIP" -o "$OUT/pkg/lib/arm64-v8a/libSDL3.so" "$OUT/sdl-inst/lib/libSDL3.so"
+cp "$FFMPEG/lib/libavutil.so" "$FFMPEG/lib/libavcodec.so" "$OUT/pkg/lib/arm64-v8a/"
 cp -r "$SRC/scripts" "$OUT/pkg/assets/scripts"
 cp -r "$SRC/examples/mods/item-props" "$OUT/pkg/assets/selftest/mod"
 echo "a folder the self test opens as the game's data: nothing in it" > "$OUT/pkg/assets/selftest/data/SYSTEM/empty.txt"
@@ -25,7 +26,7 @@ import sys, zipfile, os
 o = sys.argv[1]
 with zipfile.ZipFile(o + "/base.apk", "a") as z:
     z.write(o + "/dex/classes.dex", "classes.dex", zipfile.ZIP_DEFLATED)
-    for n in ("libSDL3.so", "libopenhuey.so"):
+    for n in ("libSDL3.so", "libavutil.so", "libavcodec.so", "libopenhuey.so"):
         z.write(o + "/pkg/lib/arm64-v8a/" + n, "lib/arm64-v8a/" + n, zipfile.ZIP_STORED)
 P
 "$BT/zipalign" -f -P 16 4 "$OUT/base.apk" "$OUT/aligned.apk"

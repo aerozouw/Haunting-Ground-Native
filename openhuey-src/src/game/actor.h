@@ -23,6 +23,11 @@ typedef struct Actor {
     int swap_sel;           /* a texture shown from another file (Message_Show: a face), -1 none */
     GpuTexture swap_orig;   /* ... and its own, to show again */
     GpuMesh gpu;
+    Mat4 *poses;            /* (60 pictures a second: actor_pose_*) its bones' matrices, placed: as last
+                             * posed, and at the last two ticks shown; NULL till then */
+    long pose_tick;         /* the tick of the latest of those, + 1 (0: none) */
+    int pose_steady;        /* it went from the one to the other (else it was put there: not between) */
+    Vec3 pose_pos[2];       /* where it was at each */
     GpuMesh shadow;         /* the contact shadow: a soft blob on the floor under it */
     /* what scripts set (fields in Forth) */
     Vec3 pos;
@@ -136,6 +141,10 @@ void actor_tick(Actor *a);
  * frozen (actor.character) */
 int actor_shown(const Actor *a);
 void actor_prepare(Actor *a);
+/* the pictures between the ticks (main.c, 60 a second): the pose just made (actor_prepare) kept as
+ * tick `tick`'s, the one before it with it; then shown at `t` of the way from that to this (0..1) */
+void actor_pose_keep(Actor *a, long tick);
+void actor_pose_between(Actor *a, float t);
 /* its middle and size in the room */
 Vec3 actor_center(const Actor *a);
 float actor_radius(const Actor *a);

@@ -196,6 +196,7 @@ void actor_free(Actor *a) {
     render_mesh_free(&a->gpu);
     render_mesh_free(&a->shadow);
     model_free(&a->model);
+    free(a->poses);
     free(a->shaped);
     free(a->events);
     free(a->cloth);
@@ -894,6 +895,70 @@ static void skin(Actor *a) {
     /* the vertices posed by the GPU as they are drawn (render_skin_upload): each by its bones'
      * matrices by their weights, then placed - its normal turned with them */
     render_skin_pose(&a->gpu, &place, skin_m, m->nbones);
+    if (a->poses != NULL) {
+        for (i = 0; i < m->nbones; i++) {
+            a->poses[i] = mat4_mul(place, skin_m[i]);
+        }
+    }
+}
+
+#define POSE_FAR 8.0f    /* (room units in a tick: put there, not gone - she runs about 2) */
+#define POSE_TURN 0.7f   /* (cosine: a bone turned further in a tick isn't drawn between) */
+
+void actor_pose_keep(Actor *a, long tick) {
+    size_t n = MODEL_MAX_BONES;
+    int i;
+
+    if (!actor_shown(a) || a->model.nv == 0 || a->gpu.vao == 0) {
+        return;
+    }
+    if (a->poses == NULL) {
+        a->poses = calloc(3 * n, sizeof(Mat4));
+        if (a->poses == NULL) {
+            return;
+        }
+        skin(a);   /* (into them, this once again) */
+    }
+    a->pose_steady = a->pose_tick == tick && vec3_len(vec3_sub(a->pos, a->pose_pos[1])) < POSE_FAR;
+    memcpy(a->poses + n, a->poses + 2 * n, n * sizeof(Mat4));
+    memcpy(a->poses + 2 * n, a->poses, n * sizeof(Mat4));
+    a->pose_pos[0] = a->pose_pos[1];
+    a->pose_pos[1] = a->pos;
+    a->pose_tick = tick + 1;
+    for (i = 0; i < a->model.nbones && a->pose_steady; i++) {   /* (its root turned about: put so) */
+        if (a->model.bones[i].parent < 0) {
+            const float *p = a->poses[n + (size_t)i].m, *q = a->poses[2 * n + (size_t)i].m;
+            float d = p[0] * q[0] + p[1] * q[1] + p[2] * q[2], l = p[0] * p[0] + p[1] * p[1] + p[2] * p[2];
+
+            a->pose_steady = d >= POSE_TURN * l;
+        }
+    }
+}
+
+void actor_pose_between(Actor *a, float t) {
+    static Mat4 m[MODEL_MAX_BONES];
+    const Mat4 one = mat4_identity(), *was, *now;
+    int i, k;
+
+    if (a->poses == NULL || !actor_shown(a) || a->model.nv == 0 || a->gpu.vao == 0) {
+        return;
+    }
+    was = a->poses + MODEL_MAX_BONES;
+    now = was + MODEL_MAX_BONES;
+    if (!a->pose_steady || t >= 1.0f) {
+        render_skin_pose(&a->gpu, &one, now, a->model.nbones);
+        return;
+    }
+    for (i = 0; i < a->model.nbones; i++) {
+        const float *p = was[i].m, *q = now[i].m;
+        float d = p[0] * q[0] + p[1] * q[1] + p[2] * q[2], l = p[0] * p[0] + p[1] * p[1] + p[2] * p[2];
+
+        /* (a bone turned far: at the nearer end, not through the middle - it would shrink) */
+        for (k = 0; k < 16; k++) {
+            m[i].m[k] = d < POSE_TURN * l ? q[k] : p[k] + (q[k] - p[k]) * t;
+        }
+    }
+    render_skin_pose(&a->gpu, &one, m, a->model.nbones);
 }
 
 /* a soft dark disc on the floor under the actor, a little above it to stay in front */

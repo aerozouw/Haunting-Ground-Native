@@ -16,6 +16,11 @@ void post_begin(int w, int h, int msaa, Vec3 clear_linear);
 /* the scene target's samples (1: not multisampled) */
 int post_samples(void);
 /* resolve the scene, run the effects and draw the result into the window's rectangle */
+/* the next picture is one between two ticks (main.c, 60 a second): what the scripts asked for this
+ * tick kept for the tick's own picture, and what steps from picture to picture (the glow pass's
+ * buffer, the frame blend's last) not stepped */
+void post_between(int on);
+
 /* the frames blended with the last (the original's final packet, Renderer_Additive): the new
  * frame's weight `a` (0..1; 1 the frame as it is, 0 the last one held) - from now on, until
  * post_trail_off (a fresh game) */

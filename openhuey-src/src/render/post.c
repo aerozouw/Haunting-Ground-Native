@@ -580,6 +580,11 @@ static GLuint sShadeBlurProg, sShadeSubProg;
 static GLuint sShadeTex, sShadeDepth, sShadeFbo, sShadeBlur, sShadeBlurFbo, sShadeCopy, sShadeCopyFbo, sShadeOf;
 static int sShadeW, sShadeH;
 
+static int sBetween;      /* (post_between) */
+static int sGlowShown;    /* the glow pass was in the last tick's picture */
+
+void post_between(int on) { sBetween = on != 0; }
+
 static GLuint sGreyProg, sTvTex, sTvFbo;
 static int sTvW, sTvH, sTvWanted;
 
@@ -682,6 +687,9 @@ static void trail(int x, int y, int w, int h) {
         glDrawArrays(GL_TRIANGLES, 0, 3);
         glDisable(GL_BLEND);
     }
+    if (sBetween) {
+        return;
+    }
     glCopyTextureSubImage2D(sTrailTex, 0, 0, 0, x, y, w, h);
     sTrailValid = 1;
 }
@@ -726,7 +734,9 @@ static void panic_screens(int x, int y, int w, int h) {   /* (in ScreenFade_Fram
     if (sPanicAmount > 0) {
         panic_pass(3, x, y, w, h);
     }
-    sPanicNeg = sPanicZoom = sPanicAmount = 0;
+    if (!sBetween) {
+        sPanicNeg = sPanicZoom = sPanicAmount = 0;
+    }
 }
 
 void post_tv_want(void) { sTvWanted = 1; }
@@ -753,7 +763,7 @@ void post_bloom(uint32_t rgba, int subtract) {
 int post_glow_begin(void) {
     int i;
 
-    if (T.fbo == 0) {
+    if (T.fbo == 0 || sBetween) {
         return 0;
     }
     if (sGlowTrail[0] == 0 || sGlowOf != T.depth) {
@@ -960,7 +970,7 @@ static void shine(void) {
 }
 
 static void glow_step(void) {
-    if (sGlowTrail[0] == 0 || !sGlowUsed) {
+    if (sGlowTrail[0] == 0 || !sGlowUsed || sBetween) {
         return;
     }
     bind(0, sGlowTrail[sGlowCur], 0);
@@ -972,7 +982,7 @@ static void haze(void) {   /* (the scene's colour wavered in place) */
     if (!sHazeWanted) {
         return;
     }
-    sHazeWanted = 0;
+    sHazeWanted = sBetween;
     if (sHazeTex == 0 || sHazeW != T.w || sHazeH != T.h) {
         if (sHazeTex != 0) {
             glDeleteFramebuffers(1, &sHazeFbo);
@@ -995,7 +1005,7 @@ unsigned int post_tv_texture(void) { return sTvTex; }
 static void tv_copy(void) {
     int w = T.w / 2 > 0 ? T.w / 2 : 1, h = T.h / 2 > 0 ? T.h / 2 : 1;
 
-    if (!sTvWanted) {
+    if (!sTvWanted || sBetween) {
         return;
     }
     sTvWanted = 0;
@@ -1131,7 +1141,7 @@ void post_finish(const PostCamera *cam, const RenderSettings *s, int x, int y, i
     bind(6, T.mask, sLinear);
     bind(7, T.dof, sLinear);
     bind(8, sGlowTrail[sGlowCur], sLinear);
-    glProgramUniform1f(sCompositeProg, 21, sGlowUsed && sGlowTrail[0] != 0 ? 0.5f : 0.0f);
+    glProgramUniform1f(sCompositeProg, 21, (sBetween ? sGlowShown : sGlowUsed) && sGlowTrail[0] != 0 ? 0.5f : 0.0f);
     bind(9, sShine.out, sLinear);
     if (sShine.drawn) {
         glProgramUniform3f(sCompositeProg, 22, sShineCol[0], sShineCol[1], sShineCol[2]);
@@ -1159,9 +1169,13 @@ void post_finish(const PostCamera *cam, const RenderSettings *s, int x, int y, i
     for (i = 0; i < 10; i++) {
         bind((GLuint)i, 0, 0);
     }
-    sGlowUsed = 0;
-    sShineWanted = sShine.drawn = sSoftLayer.drawn = 0;
-    sBloomAdd[0] = sBloomAdd[1] = sBloomAdd[2] = 0.0f;
+    sShine.drawn = sSoftLayer.drawn = 0;
+    if (!sBetween) {
+        sGlowShown = sGlowUsed;
+        sGlowUsed = 0;
+        sShineWanted = 0;
+        sBloomAdd[0] = sBloomAdd[1] = sBloomAdd[2] = 0.0f;
+    }
     glBindVertexArray(0);
     (void)cam->znear;
 }

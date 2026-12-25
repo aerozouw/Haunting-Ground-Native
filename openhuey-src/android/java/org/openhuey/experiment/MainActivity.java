@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -14,6 +15,7 @@ import android.os.storage.StorageVolume;
 import android.provider.Settings;
 import android.view.View;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -167,6 +169,11 @@ public class MainActivity extends Activity {
         list.removeAllViews();
         text("OpenHuey Android (eksperimen)", 22);
         text("1. Tes mesin: tidak butuh ISO. Harus terlihat kubus emas berputar, angka fps, dan tombol sentuh yang menyala saat ditekan.", 15);
+        CheckBox smooth = new CheckBox(this);
+        smooth.setText("60 fps (percobaan). Matikan kalau gambar aneh atau HP panas.");
+        smooth.setChecked(smooth());
+        smooth.setOnCheckedChangeListener((v, on) -> settings().edit().putBoolean("smooth", on).apply());
+        list.addView(smooth);
         button("Mulai tes mesin", v -> play("--no-title", "--mod", "selftest/mod", "--eval", SELF_TEST, "selftest/data"));
 
         text("2. Main game: butuh ISO Haunting Ground (Amerika atau Eropa) dari disc milikmu. "
@@ -209,7 +216,21 @@ public class MainActivity extends Activity {
         text(log(3000), 11);
     }
 
+    private SharedPreferences settings() {
+        return getSharedPreferences("settings", MODE_PRIVATE);
+    }
+
+    private boolean smooth() {
+        return settings().getBoolean("smooth", true);
+    }
+
     private void play(String... args) {
+        if (smooth()) {
+            String[] more = Arrays.copyOf(args, args.length + 1);
+            System.arraycopy(args, 0, more, 1, args.length);
+            more[0] = "--smooth";
+            args = more;
+        }
         startActivity(new Intent(this, GameActivity.class).putExtra("args", args));
     }
 

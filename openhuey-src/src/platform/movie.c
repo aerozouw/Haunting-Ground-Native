@@ -142,6 +142,7 @@ static int av_load(void) {
     SYM(av_free, "av_free");
 #undef SYM
     av.ok = 1;
+    fprintf(stderr, "sofdec: movies on\n");
     return 1;
 }
 

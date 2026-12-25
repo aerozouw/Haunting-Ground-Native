@@ -10,6 +10,7 @@
  *     --gl33            OpenGL 3.3's way even where 4.6 is there (the low-power path - gl.h; also
  *                       $OPENHUEY_GL=3.3)
  *     --no-title        in a window too, no title: a new game at once (the Android app's self test)
+ *     --smooth          60 pictures a second (EXPERIMENTAL: drawn between the game's 30 ticks)
  *     --title           the title even without a window (its tests; else, hidden, a new game at once)
  *     --update          a release updated to the newest build (platform/update.c), then out
  *     --test file.fs    the test file run, headless; its exit status the test's. A quick run: the file
@@ -65,6 +66,8 @@ static void p_error_count(Forth *f, Word *w) {   /* ( -- n ) errors raised (not 
     forth_push(f, forth_errors(f));
 }
 
+static int sSmooth;   /* --smooth: 60 pictures a second (draw_between) */
+
 typedef struct Options {
     int hidden;
     long frames;   /* 0: run until closed */
@@ -94,6 +97,8 @@ static int parse_options(int argc, char **argv, Options *o) {
             o->hidden = 1;
         } else if (strcmp(argv[i], "--no-title") == 0) {
             o->no_title = 1;
+        } else if (strcmp(argv[i], "--smooth") == 0) {
+            sSmooth = 1;
         } else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
             o->frames = atol(argv[++i]);
         } else if (strcmp(argv[i], "--eval") == 0 && i + 1 < argc && o->nevals < MAX_EVALS) {
@@ -116,7 +121,7 @@ static int parse_options(int argc, char **argv, Options *o) {
             o->test = argv[++i];
             o->hidden = 1;
         } else if (argv[i][0] == '-') {
-            fprintf(stderr, "usage: openhuey [--hidden] [--frames N] [--eval code] [--test file.fs [--full]] [--mod folder|zip] [--mods folder] [--import disc.iso] [--update] [--title] [--no-title] [--gl33] [disc.iso | data folder]\n");
+            fprintf(stderr, "usage: openhuey [--hidden] [--frames N] [--eval code] [--test file.fs [--full]] [--mod folder|zip] [--mods folder] [--import disc.iso] [--update] [--title] [--no-title] [--smooth] [--gl33] [disc.iso | data folder]\n");
             return 0;
         } else {
             o->data = argv[i];
@@ -203,6 +208,7 @@ static int load_scripts(Forth *f) {
  * cast at once where the brightest changes, or where a nav triangle's lights do */
 #define SHADOWS_PER_ACTOR 2
 #define SHADOWS_DRAWN 3    /* (one fading out as two are wanted) */
+static int sBetween;   /* the picture drawn is one between two ticks (draw_between): nothing eased on */
 #define SHARE_EASE 0.15f   /* (of the way to the new share each frame: most of it in half a second) */
 #define SHARE_LEAST 0.04f  /* (less: no shadow) */
 #define SHOWN_STEP 0.05f   /* (a shadow's darkness changes at most this a frame: a fade, never a jump) */
@@ -285,7 +291,7 @@ static void light_actor(Engine *e, Actor *a) {
         for (i = 0; i < 16; i++) {
             float want = total > 0.0f && i < n ? score[i] / total : 0.0f;
 
-            a->shadow_share[i] += (want - a->shadow_share[i]) * SHARE_EASE;
+            a->shadow_share[i] += (want - a->shadow_share[i]) * (sBetween ? 0.0f : SHARE_EASE);
         }
     }
     /* of the lights that cast any (the others - a glow, a fill - take no shadow's place): the shares'
@@ -332,7 +338,7 @@ static void light_actor(Engine *e, Actor *a) {
         if (a->shadow_room != r->id + 1) {
             a->shadow_shown[i] = wanted[i];
         } else {
-            a->shadow_shown[i] += fmaxf(-SHOWN_STEP, fminf(SHOWN_STEP, wanted[i] - a->shadow_shown[i]));
+            a->shadow_shown[i] += sBetween ? 0.0f : fmaxf(-SHOWN_STEP, fminf(SHOWN_STEP, wanted[i] - a->shadow_shown[i]));
         }
     }
     a->shadow_room = r->id + 1;
@@ -698,6 +704,45 @@ static void draw_layer(Engine *e, const Mat4 *vp, const Mat4 *view, int layer) {
     sprites_draw_layer(vp, view, layer, LAST_LAYER - 1);
 }
 
+/* ---- 60 pictures a second (--smooth; EXPERIMENTAL): the game's own frame is 1/30 s and
+ * stays so - a tick's picture is drawn half a tick late, and before it one half way from the last
+ * tick's: the view and the models between where they were and where they are. Not across a cut or
+ * where something is put elsewhere at once. The effects' sprites, the doors and the 2D stay as the
+ * tick left them ---- */
+static long sKept;             /* the tick kept (e->ticks) */
+static Camera sView[2];        /* the view at the last two ticks */
+static float sViewMoved[2];    /* how far it went and turned in the tick before */
+static int sViewSteady;        /* it went from the one to the other */
+#define CUT_FAR 6.0f           /* (room units in a tick: always a move if less) */
+#define CUT_TURN 0.07f         /* (radians) */
+#define CUT_MORE 3.0f          /* (and if no more than this times the tick before's) */
+
+static float turned(float from, float to) { return remainderf(to - from, 6.2831853f); }
+
+/* a tick's end: the view and the poses kept (the poses made here, once a tick) */
+static void keep_tick(Engine *e) {
+    const Camera *c = &e->camera;
+    float far, turn;
+    int i;
+
+    sView[0] = sView[1];
+    sView[1] = *c;
+    far = vec3_len(vec3_sub(c->pos, sView[0].pos));
+    turn = fabsf(turned(sView[0].yaw, c->yaw)) + fabsf(turned(sView[0].pitch, c->pitch)) +
+           fabsf(turned(sView[0].roll, c->roll)) + fabsf(c->fov - sView[0].fov);
+    sViewSteady = sKept != 0 && c->up == sView[0].up && far <= fmaxf(CUT_FAR, sViewMoved[0] * CUT_MORE) &&
+                  turn <= fmaxf(CUT_TURN, sViewMoved[1] * CUT_MORE);
+    sViewMoved[0] = sViewSteady ? far : 0.0f;
+    sViewMoved[1] = sViewSteady ? turn : 0.0f;
+    sKept++;
+    for (i = 0; i < MAX_ACTORS; i++) {
+        if (actor_shown(&e->actors[i])) {
+            actor_prepare(&e->actors[i]);
+            actor_pose_keep(&e->actors[i], sKept);
+        }
+    }
+}
+
 static void draw(Engine *e) {
     Mat4 proj, view, vp;
     RoomView rv;
@@ -710,7 +755,11 @@ static void draw(Engine *e) {
 
         a->lights[0] = a->lights[1] = a->lights[2] = -1;
         if (actor_shown(a)) {
-            actor_prepare(a);
+            if (!sSmooth) {
+                actor_prepare(a);
+            } else {
+                actor_pose_between(a, sBetween ? 0.5f : 1.0f);
+            }
             light_actor(e, a);
         }
     }
@@ -779,7 +828,7 @@ the_2d:
         render_text(16, (float)e->height - render_line_height(scale) - 16, scale, 0xF0E8C0FF, e->hud, (int)strlen(e->hud));
     }
     render_end();
-    if (e->screenshot[0] != 0) {   /* (the game's picture: before the console goes over it) */
+    if (e->screenshot[0] != 0 && !sBetween) {   /* (the game's picture: before the console goes over it) */
         if (render_screenshot(e->screenshot)) {
             forth_printf(e->forth, "saved %s\n", e->screenshot);
         } else {
@@ -794,6 +843,40 @@ the_2d:
 }
 
 /* the game's Forth and its scripts (game.fs spawns the actors: the title first) */
+/* the picture half way between the last tick and this one */
+static void draw_between(Engine *e) {
+    static Vec3 at[MAX_ACTORS];
+    const Camera view = e->camera;
+    const int black = e->black_frame;
+    int i;
+
+    if (sViewSteady) {
+        e->camera.pos = vec3_scale(vec3_add(sView[0].pos, view.pos), 0.5f);
+        e->camera.yaw = sView[0].yaw + 0.5f * turned(sView[0].yaw, view.yaw);
+        e->camera.pitch = sView[0].pitch + 0.5f * turned(sView[0].pitch, view.pitch);
+        e->camera.roll = sView[0].roll + 0.5f * turned(sView[0].roll, view.roll);
+        e->camera.fov = 0.5f * (sView[0].fov + view.fov);
+    }
+    for (i = 0; i < MAX_ACTORS; i++) {   /* (its contact shadow with it) */
+        Actor *a = &e->actors[i];
+
+        at[i] = a->pos;
+        if (a->used && a->pose_steady && a->pose_tick == sKept + 1) {
+            a->pos = vec3_scale(vec3_add(a->pose_pos[0], a->pose_pos[1]), 0.5f);
+        }
+    }
+    sBetween = 1;
+    post_between(1);
+    draw(e);
+    post_between(0);
+    sBetween = 0;
+    e->camera = view;
+    e->black_frame = black;
+    for (i = 0; i < MAX_ACTORS; i++) {
+        e->actors[i].pos = at[i];
+    }
+}
+
 static void start_scripts(Engine *e, int hidden) {
     e->forth = forth_new(16 << 20);   /* (the converted event scripts take most) */
     forth_set_output(e->forth, console_output, &e->console);
@@ -859,6 +942,7 @@ int main(int argc, char **argv) {
     const Uint64 tick_ns = 1000000000ull / TICKS_PER_SECOND;
     long frame = 0;
     int fullscreen = 0;   /* (the window as it is) */
+    int whole = 0;        /* (sSmooth) the tick's own picture still to draw */
     int i;
 
     if (!parse_options(argc, argv, &opt)) {
@@ -934,6 +1018,7 @@ int main(int argc, char **argv) {
         return failed ? 1 : sTestStatus;
     }
 
+    fprintf(stderr, "openhuey: %d pictures a second\n", sSmooth ? 60 : 30);
     last = SDL_GetTicksNS();
     while (!forth_bye(e->forth)) {
         Uint64 now = SDL_GetTicksNS();
@@ -989,6 +1074,30 @@ int main(int argc, char **argv) {
             continue;
         }
 
+        if (sSmooth) {
+            if (ticks > 0) {
+                keep_tick(e);
+                draw_between(e);
+                whole = 1;
+                if (opt.frames == 0) {
+                    continue;
+                }
+            }
+            if (whole && (lag >= tick_ns / 2 || opt.frames > 0)) {
+                whole = 0;
+                draw(e);
+                if (opt.frames > 0 && ++frame >= opt.frames) {
+                    break;
+                }
+                continue;
+            }
+            {
+                Uint64 due = whole ? tick_ns / 2 : tick_ns;
+
+                SDL_DelayNS(due - lag > 2000000ull ? due - lag - 1000000ull : 0);
+            }
+            continue;
+        }
         if (ticks == 0 && opt.frames == 0) {   /* (the picture changes only with a tick: 30 a second) */
             SDL_DelayNS(tick_ns - lag > 2000000ull ? tick_ns - lag - 1000000ull : 0);
             continue;
