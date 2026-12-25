@@ -442,7 +442,7 @@ static int draw_batch(Batch *x, const Mat4 *view_proj, const Mat4 *view) {
     if ((x->flags & SPRITE_WHOLE) && !all_in_view(view_proj, sVerts, nv)) {
         return 0;
     }
-    render_mesh_update(&x->gpu, sVerts, nv);   /* (replaceable storage: rebuilt each frame) */
+    render_mesh_stream(&x->gpu, sVerts, nv);
     x->nv = nv;
     draw_made(x, view_proj, tex);
     return 1;

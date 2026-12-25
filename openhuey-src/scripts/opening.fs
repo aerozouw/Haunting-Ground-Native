@@ -22,7 +22,7 @@ USING: touch engine game-state actors messages keys vectors room-names facts fla
 
 \ its stages: the menu; he gets up; he barks; the opening movie; the game started; the save slots;
 \ the options up; the mods menu; the updater; the languages; OpenHuey's settings
-enum: opening-stage  on-menu getting-up barking opening-movie started on-slots on-options on-mods on-update on-language on-settings ;
+enum: opening-stage  on-menu getting-up barking opening-movie started on-slots on-options on-mods on-update on-language on-settings going-on ;
 
 state: opening-state
   cell field stage       \ (enum: opening-stage)
@@ -38,6 +38,7 @@ variable hard   \ the new game chosen is a hard one (the title's HARD MODE; new-
 : flag-on ( n -- )  state-flag-set ;
 : new-game ( -- )   \ SceneGame_StateEntry, entry $2A (messages: from an actor or at load)
     0 hewie-played !   \ (SceneGame_ctor: Fiona the one played)
+    0 go-on-from !   \ (no save of this game yet)
     new-game-sounds flag-on  world-held flag-on  in-play flag-on
     1 sound-set!   \ (Progress_LoadSoundSet by new-game-sounds: her bare feet's set)
     hard @ if  hard-mode-flag story-flag-set  then   \ (entry $4000002A: progress +0x30 bit 15)
@@ -46,7 +47,7 @@ variable hard   \ the new game chosen is a hard one (the title's HARD MODE; new-
     front-garden-3 -1 rooms-id send go-to-room ;
 
 : extras ( -- )   \ (SceneGame_StateEntry, entry $37: the extras room - Fiona in her clothes)
-    0 hewie-played !
+    0 hewie-played !  0 go-on-from !
     world-held flag-on  in-play flag-on
     0 sound-set!   \ (new-game-sounds off: the boots' set)
     0 0 costume-vars!
@@ -201,7 +202,13 @@ defer title-menu-hook ( -- )
     s" OPENING.SFD" movie-open 0= if  started stage !  new-game  self kill  then ;
 : movie-over ( -- )  movie-close  movie-layer ui-clear  started stage !  new-game  self kill ;   \ (started now: its last words leave it be)
 : ended? ( -- flag )  dog @ motion-done? ;   \ (played once, at its last frame)
-: title-up? ( -- flag )  stage @ opening-movie <  stage @ started > or ;   \ (the menu, his getting up and barking, the slots, the options)
+: title-up? ( -- flag )  stage @ opening-movie <  stage @ started > or  stage @ going-on <> and ;   \ (the menu, his getting up and barking, the slots, the options)
+
+\ ---- after a game over: straight into the latest save (saves.fs) ----
+: go-on-there? ( -- flag )   \ (asked for, and the save is there)
+    go-on? @  0 go-on? !  0= if  false exit  then
+    go-on-from @ 1- dup 0< if  drop false  else  slot-path file-exists?  then ;
+: go-on ( -- )  started stage !  go-on-from @ 1- saves-id send load-from-slot  self kill ;
 
 : buttons-told ( -- )   \ (the touch buttons: those this stage reads - the options and the settings tell their own)
     stage @ case
@@ -209,17 +216,19 @@ defer title-menu-hook ( -- )
         on-slots of  list-buttons  endof   on-language of  list-buttons  endof   on-update of  list-buttons  endof
         on-mods of  list-buttons page-buttons or  endof
         getting-up of  no-buttons  endof   barking of  no-buttons  endof
-        opening-movie of  start-skips  endof
+        opening-movie of  start-skips  endof   going-on of  no-buttons  endof
         drop exit
     endcase  touch-menu ;
 
 behaviour opening-the-game
   on spawned ( -- )
       self subscribe tick  self subscribe frame-end
-      hidden? if  started stage !  self kill  else  title-start  entries!  then ;   \ (headless: game.fs started it)
+      hidden? if  started stage !  self kill exit  then
+      go-on-there? if  going-on stage !  else  title-start  entries!  then ;   \ (headless: game.fs started it)
   on tick ( -- )
       showing? stage @ on-menu = stage @ started > or and if  exit  then   \ (OpenHuey's settings over the menus: the keys theirs)
       stage @ case
+          going-on of  go-on  endof
           on-settings of  on-menu stage !  endof   \ (closed)
           on-menu of  menu-keys  endof
           on-slots of  slots-keys  endof

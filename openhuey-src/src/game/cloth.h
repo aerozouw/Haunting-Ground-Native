@@ -86,6 +86,8 @@ typedef struct Cloth {
                                 * bone's Z axis (her hair under her head) */
     int reset;                 /* settle afresh (30 steps) at the next pose */
     int pending;               /* game frames to step at the next pose */
+    Vec3 root;                 /* where the model was at the last pose, `posed` once there was one */
+    int posed;
     int settle_steps;          /* steps to settle afresh (30; Daniella's 50) */
     int back, crawl_set;       /* (Daniella) her back's five capsules, her hair's set (-1 none) */
     int back_pose;             /* those capsules: 0 standing, 1 flat, 2 bent (DaniellaModel +0x1578) */

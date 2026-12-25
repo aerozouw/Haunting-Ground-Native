@@ -843,7 +843,7 @@ void room_draw_begin(Room *r, Vec3 eye, Vec3 forward) {
             r->moving_d[i].over = r->mesh.dyn[i].billboard == 0 && r->mesh.dyn[i].parallax == 0 ? 2 : 0;
             nv = r->moving_d[i].first + r->moving_d[i].count > nv ? r->moving_d[i].first + r->moving_d[i].count : nv;
         }
-        render_mesh_update(&r->moving, r->moving_v, nv > 0 ? nv : 1);
+        render_mesh_stream(&r->moving, r->moving_v, nv > 0 ? nv : 1);
         r->nmoving = n;
     }
 }

@@ -442,17 +442,34 @@ void cloth_tick(Cloth *c) {
     }
 }
 
+/* settled, the parts come to rest before they are seen: the original's 30 steps leave them on their way
+ * down - a lock that starts up over her head stands there and falls for a second. More steps, none
+ * livelier than REST_DAMP, then still */
+#define REST_STEPS 90
+#define REST_DAMP 0.8f
+#define PUT_FAR 8.0f   /* (room units in a tick: put there, not gone - she runs about 2) */
+
 void cloth_pose(Cloth *c, Mat4 *world, int nbones, const Mat4 *place, const Mat4 *unplace) {
-    int steps, k, i, j;
+    int steps, k, i, j, resting;
 
     sBones = nbones < MODEL_MAX_BONES ? nbones : MODEL_MAX_BONES;
     for (i = 0; i < sBones; i++) {
         sRoom[i] = mat4_mul(*place, world[i]);
         sChanged[i] = 0;
     }
+    {   /* (carried off at once with nobody saying so: its parts would be left behind, streaming after it) */
+        Vec3 at = place_of(place);
+
+        if (c->posed && vec3_len(vec3_sub(at, c->root)) > PUT_FAR) {
+            c->reset = 1;
+        }
+        c->root = at;
+        c->posed = 1;
+    }
+    resting = c->reset;
     if (c->reset) {
         settle(c);
-        steps = c->settle_steps;
+        steps = c->settle_steps + REST_STEPS;
     } else {
         steps = c->pending;
     }
@@ -468,8 +485,12 @@ void cloth_pose(Cloth *c, Mat4 *world, int nbones, const Mat4 *place, const Mat4
     }
     for (j = 0; j < steps; j++) {
         for (k = 0; k < c->nsets; k++) {
-            const ClothSet *s = &c->sets[k];
+            ClothSet set = c->sets[k];
+            const ClothSet *s = &set;
 
+            if (resting && set.damp > REST_DAMP) {
+                set.damp = REST_DAMP;
+            }
             for (i = s->first; i < s->first + s->n; i++) {
                 switch (c->nodes[i].kind) {
                 case CLOTH_SWAY: sway_step(c, s, i, 0); break;
@@ -486,6 +507,9 @@ void cloth_pose(Cloth *c, Mat4 *world, int nbones, const Mat4 *place, const Mat4
                 }
             }
         }
+    }
+    for (i = 0; resting && i < c->nnodes; i++) {
+        c->nodes[i].v = vec3(0.0f, 0.0f, 0.0f);
     }
     for (k = 0; k < c->nsets; k++) {
         const ClothSet *s = &c->sets[k];

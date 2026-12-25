@@ -391,10 +391,15 @@ static const char *kShadowFs =
 
 #define SHADOW_SIZE 1024
 
+static GLuint bones_ready(void);
+static void stream_next(void);
+
 static GLuint sPlain, sShade;   /* the plain room's programs (below) */
 static void plain_ready(void);
 
 /* ---- state ---- */
+
+#define BONE_BUFFERS 8
 
 typedef struct Vertex2d {
     float x, y, u, v;
@@ -418,7 +423,8 @@ static struct {
     float shadow_info[RENDER_MAX_SHADOWS][4], shadow_strength[RENDER_MAX_SHADOWS];
     float shadow_light[RENDER_MAX_SHADOWS][4];   /* where its light shades from, its reach */
     GLuint shade_prog, shade_vao, shade_vbo;     /* layer 6's draws */
-    GLuint bone_buf, bone_tex;                   /* the skinned meshes' poses: RENDER_SKIN_SLOTS x SKIN_STRIDE matrices */
+    GLuint bone_buf[BONE_BUFFERS], bone_tex[BONE_BUFFERS];   /* the skinned meshes' poses: RENDER_SKIN_SLOTS x SKIN_STRIDE matrices */
+    int bone_now;                                /* (the one the poses are in: bones_ready) */
     uint64_t skin_used;                          /* the slots taken, a bit each */
 } R;
 
@@ -528,6 +534,8 @@ static void make_blob(void) {
 }
 
 int render_init(void) {
+    int i;
+
     R.mesh_prog = gl_program(kMeshVs, kMeshFs, "mesh");
     R.prog2d = gl_program(k2dVs, k2dFs, "2d");
     R.prog2d_image = gl_program(k2dVs, k2dImageFs, "2d image");
@@ -563,8 +571,6 @@ int render_init(void) {
     glTextureParameteri(R.shadow_tex, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
     glTextureParameteri(R.shadow_tex, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
     {
-        int i;
-
         for (i = 0; i < RENDER_MAX_SHADOWS; i++) {
             glCreateFramebuffers(1, &R.shadow_fbo[i]);
             glNamedFramebufferTextureLayer(R.shadow_fbo[i], GL_DEPTH_ATTACHMENT, R.shadow_tex, 0, i);
@@ -573,10 +579,12 @@ int render_init(void) {
     }
     /* the skinned meshes' matrices: a buffer seen by the vertex shaders as a texture of RGBA floats
      * (four texels a matrix - 3.3's buffer textures: at least 65536 texels, this 49344) */
-    glCreateBuffers(1, &R.bone_buf);
-    glNamedBufferStorage(R.bone_buf, (GLsizeiptr)RENDER_SKIN_SLOTS * SKIN_STRIDE * sizeof(Mat4), NULL, GL_DYNAMIC_STORAGE_BIT);
-    glCreateTextures(GL_TEXTURE_BUFFER, 1, &R.bone_tex);
-    glTextureBuffer(R.bone_tex, GL_RGBA32F, R.bone_buf);
+    for (i = 0; i < BONE_BUFFERS; i++) {
+        glCreateBuffers(1, &R.bone_buf[i]);
+        glNamedBufferStorage(R.bone_buf[i], (GLsizeiptr)RENDER_SKIN_SLOTS * SKIN_STRIDE * sizeof(Mat4), NULL, GL_DYNAMIC_STORAGE_BIT);
+        glCreateTextures(GL_TEXTURE_BUFFER, 1, &R.bone_tex[i]);
+        glTextureBuffer(R.bone_tex[i], GL_RGBA32F, R.bone_buf[i]);
+    }
     return 1;
 }
 
@@ -604,6 +612,7 @@ void render_begin(int w, int h, Vec3 clear) {
     while (samples > 1 && samples > gl_max_samples()) {   /* (as many as the GPU can: 4 on older ones) */
         samples >>= 1;
     }
+    stream_next();
     R.w = w;
     R.h = h;
     R.n2d = 0;
@@ -830,7 +839,7 @@ void render_shadow_mesh(const GpuMesh *g, const MeshDraw *d, int nd, const GpuTe
     glProgramUniform1i(R.shadow_prog, 1, g->skin);
     if (g->skin) {
         glProgramUniform1i(R.shadow_prog, 2, g->nbones);
-        glBindTextureUnit(2, R.bone_tex);
+        glBindTextureUnit(2, bones_ready());
     }
     glBindVertexArray(g->vao);
     glBindSampler(0, R.sampler);
@@ -1042,6 +1051,20 @@ GpuTexture render_blob_texture(void) {
     return R.blob;
 }
 
+/* the poses kept here as they are set, and sent all at once when a skinned mesh is drawn - each time into
+ * the next of a few buffers, not into the one the GPU may still be reading */
+static Mat4 sBones[RENDER_SKIN_SLOTS * SKIN_STRIDE];
+static int sBonesTo, sBonesNew;
+
+static GLuint bones_ready(void) {   /* the buffer texture they are in */
+    if (sBonesNew) {
+        sBonesNew = 0;
+        R.bone_now = (R.bone_now + 1) % BONE_BUFFERS;
+        glNamedBufferSubData(R.bone_buf[R.bone_now], 0, (GLsizeiptr)((size_t)sBonesTo * sizeof(Mat4)), sBones);
+    }
+    return R.bone_tex[R.bone_now];
+}
+
 /* ---- meshes ---- */
 
 static void mesh_arrays(GpuMesh *g) {
@@ -1061,7 +1084,57 @@ void render_mesh_upload(GpuMesh *g, const MeshVertex *v, int n) {
     g->nv = n;
 }
 
-/* a mesh refilled every frame (skinned characters): storage that can be replaced */
+/* what is refilled each picture goes into buffers of that picture's own, used again STREAM_PICTURES
+ * later: a buffer given new contents while the GPU still had draws of the old to do is the driver's to
+ * keep apart, and on a Mali every second picture came without the small draw refilled last (the
+ * fountain's water) */
+#define STREAM_PICTURES 4
+static struct { GpuMesh *m; int n, cap; } sStream[STREAM_PICTURES];
+static int sStreamNow;
+
+static void stream_next(void) {   /* (a picture begins) */
+    sStreamNow = (sStreamNow + 1) % STREAM_PICTURES;
+    sStream[sStreamNow].n = 0;
+}
+
+static GpuMesh *stream_mesh(void) {
+    GpuMesh *m;
+
+    if (sStream[sStreamNow].n == sStream[sStreamNow].cap) {
+        int cap = sStream[sStreamNow].cap > 0 ? sStream[sStreamNow].cap * 2 : 32;
+
+        m = realloc(sStream[sStreamNow].m, (size_t)cap * sizeof(*m));
+        if (m == NULL) {
+            return NULL;
+        }
+        memset(m + sStream[sStreamNow].cap, 0, (size_t)(cap - sStream[sStreamNow].cap) * sizeof(*m));
+        sStream[sStreamNow].m = m;
+        sStream[sStreamNow].cap = cap;
+    }
+    m = &sStream[sStreamNow].m[sStream[sStreamNow].n++];
+    if (m->vao == 0) {
+        glCreateBuffers(1, &m->vbo);
+        mesh_arrays(m);
+    }
+    return m;
+}
+
+/* a mesh refilled every picture (`nv` its vertices): good for the picture it is filled in */
+void render_mesh_stream(GpuMesh *g, const MeshVertex *v, int n) {
+    GpuMesh *m = stream_mesh();
+
+    g->nv = 0;
+    if (m == NULL) {
+        return;
+    }
+    glNamedBufferData(m->vbo, (GLsizeiptr)((size_t)n * sizeof(MeshVertex)), v, GL_STREAM_DRAW);
+    g->vao = m->vao;
+    g->vbo = m->vbo;
+    g->lent = 1;
+    g->nv = n;
+}
+
+/* a mesh refilled now and then: storage that can be replaced */
 void render_mesh_update(GpuMesh *g, const MeshVertex *v, int n) {
     if (g->skin) {   /* (a skinned mesh's vertices are SkinVertex: render_skin_update) */
         fprintf(stderr, "render: render_mesh_update of a skinned mesh\n");
@@ -1079,7 +1152,7 @@ void render_mesh_free(GpuMesh *g) {
     if (g->skin > 0) {
         R.skin_used &= ~(1ull << (g->skin - 1));
     }
-    if (g->vbo != 0) {
+    if (g->vbo != 0 && !g->lent) {
         glDeleteBuffers(1, &g->vbo);
         glDeleteVertexArrays(1, &g->vao);
     }
@@ -1125,17 +1198,19 @@ void render_skin_update(GpuMesh *g, const SkinVertex *v, int first, int n) {
 }
 
 void render_skin_pose(GpuMesh *g, const Mat4 *place, const Mat4 *bones, int n) {
-    GLintptr at;
+    int at;
 
     if (!g->skin) {
         return;
     }
     n = n < 0 ? 0 : n > MODEL_MAX_BONES ? MODEL_MAX_BONES : n;
-    at = (GLintptr)((size_t)(g->skin - 1) * SKIN_STRIDE * sizeof(Mat4));
-    glNamedBufferSubData(R.bone_buf, at, sizeof(Mat4), place);
+    at = (g->skin - 1) * SKIN_STRIDE;
+    memcpy(sBones + at, place, sizeof(Mat4));
     if (n > 0) {
-        glNamedBufferSubData(R.bone_buf, at + (GLintptr)sizeof(Mat4), (GLsizeiptr)((size_t)n * sizeof(Mat4)), bones);
+        memcpy(sBones + at + 1, bones, (size_t)n * sizeof(Mat4));
     }
+    sBonesTo = at + 1 + n > sBonesTo ? at + 1 + n : sBonesTo;
+    sBonesNew = 1;
     g->nbones = n;
 }
 
@@ -1374,7 +1449,7 @@ static void cut_draws(const float *m, const MeshVertex *v, const MeshDraw *d, in
         at[i].count = sCutN - at[i].from;
     }
     if (sCutN > 0) {
-        render_mesh_update(&sCutMesh, sCut, sCutN);
+        render_mesh_stream(&sCutMesh, sCut, sCutN);
     }
 }
 
@@ -1486,7 +1561,7 @@ void render_mesh(const GpuMesh *g, const Mat4 *mvp, const MeshDraw *d, int nd, c
     set_int(&sSet.skin, U_SKIN, g->skin);
     if (g->skin) {
         set_int(&sSet.nbones, U_NBONES, g->nbones);
-        glBindTextureUnit(2, R.bone_tex);
+        glBindTextureUnit(2, bones_ready());
     }
     if (cut) {
         cut_at = malloc((size_t)(nd > 0 ? nd : 1) * sizeof(*cut_at));

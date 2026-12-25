@@ -26,6 +26,13 @@ create path-buf 256 allot   variable path-len
     testing? if  s" hga-test-"  else  s" hga-save-"  then  path+  n n>s path+  s" .fs" path+
     path-buf path-len @ ;
 : index-path ( -- addr len )  s" hga-saves.fs" in-user-dir ;
+\ ---- the checkpoint (OpenHuey's own): a save kept by itself, in a slot past the listed ones - as a room
+\ is entered, and each minute there, once nothing is after her and she is free. A game over goes on
+\ from it or from the save made or loaded since, whichever is the later (the original goes back to
+\ the title) ----
+#slots constant checkpoint
+kept-cells constant go-on-from      \ (that save's slot + 1; 0 none: a new game not saved yet)
+kept-cells cell+ constant go-on?    \ (asked for: opening.fs loads it in place of the title)
 create slot-used  #slots cells allot   create slot-place  #slots cells allot
 create slot-frames  #slots cells allot
 : slot-was ( n place frames -- )   \ (the index's lines run this)
@@ -168,6 +175,8 @@ state: saves-state
   cell field step
   cell field wait-t     \ frames left
   cell field sender-asked   \ who asked for the save (told `game-saved` once it is written; -1 none)
+  cell field check-t        \ the next checkpoint: frames of quiet play till it (checkpoint-frame)
+  cell field level-now      \ the danger's level
   cell field system-held    \ the system data not written as it changes (the ending's: `hold-system`)
 end-state
 
@@ -179,10 +188,11 @@ end-state
     room-id . ." in-room" cr
     broadcast write-save  writing step ! ;   \ (the file kept open: the others add their lines)
 : saved ( -- )  end-file  ." saved " save-path type cr  not-saving step !  sender-asked @ dup 0< if  drop  else  send game-saved  then ;
+: last-used ( n -- )  1+ go-on-from ! ;   \ (the save to go on from)
 : quick-save ( -- )  -1 save-path-n !  -1 sender-asked !  write-save-file ;
 : save-slot ( n place -- )   \ (a save point's: into slot n, made at that place)
     stalkers-stay state-flag-clear   \ (SceneGame_Save: flag $18 cleared as the game is saved - in play too)
-    over save-path-n !  progress pr.play-frames l@  slot-was  write-index  write-save-file ;
+    over last-used  over save-path-n !  progress pr.play-frames l@  slot-was  write-index  write-save-file ;
 \ the resident flags are the system data's (the unlocks), not the save's: a load leaves them be
 create unlocks resident-flags 8 / allot
 \ ---- the system data (the original's memory card system file): the unlocks, kept across runs -
@@ -232,10 +242,24 @@ create records-written 36 allot          \ (and the mini-game's best times)
     broadcast game-loaded
     was-room @ -1 rooms-id send go-to-room  entering step ! ;
 : quick-load ( -- )  -1 save-path-n !  load-file ;
-: load-slot ( n -- )  save-path-n !  load-file ;
+: load-slot ( n -- )  dup last-used  save-path-n !  load-file ;
+45 constant settled-in   1800 constant between-checkpoints
+: quiet? ( -- flag )   \ (she is being played, free, and nothing is after her)
+    in-play state-flag? 0=  hewie-played? or  room-id 0< or  level-now @ calm <> or if  false exit  then
+    world-held state-flag?  world-frozen state-flag? or  scene-locked state-flag? or  caught state-flag? or
+    panic-held state-flag? or  subscreen-wanted state-flag? or  pause-wanted state-flag? or
+    fiona-occupied state-flag? or  fiona-hidden state-flag? or  capture-no-end state-flag? or if  false exit  then
+    cutscene-active?  cam-scene? or  movie-status 0<> or  0= ;
+: checkpoint-frame ( -- )
+    quiet? 0= if  check-t @ settled-in max check-t !  exit  then
+    -1 check-t +!  check-t @ 0> if  exit  then
+    between-checkpoints check-t !
+    checkpoint last-used  checkpoint save-path-n !  -1 sender-asked !  write-save-file ;
 
 behaviour saving
-  on spawned ( -- )  not-saving step !  -1 sender-asked !  self subscribe tick  self subscribe held-tick  self subscribe entered-room  read-system  read-index ;
+  on spawned ( -- )  settled-in check-t !  calm level-now !  self subscribe danger
+      not-saving step !  -1 sender-asked !  self subscribe tick  self subscribe held-tick  self subscribe entered-room  read-system  read-index ;
+  on danger ( level -- )  level-now ! ;
   on held-tick ( -- )   \ (the world held - the ending's results, a menu: the unlocks kept all the same; a save point's save written)
       system-frame
       step @ writing = if  saved  then ;
@@ -251,7 +275,8 @@ behaviour saving
       step @ case
           not-saving of
               key: F5 key-pressed? if  quick-save exit  then
-              key: F9 key-pressed? if  quick-load  then  endof
+              key: F9 key-pressed? if  quick-load exit  then
+              checkpoint-frame  endof
           writing of  saved  endof   \ (a tick later: their lines are in)
           settling of  -1 wait-t +!  wait-t @ 0> 0= if
                   put-back  ." loaded " save-path type cr  not-saving step !
@@ -260,7 +285,7 @@ behaviour saving
           taking of  -1 wait-t +!  wait-t @ 0> 0= if  0 summoner-id send summoner-take  not-saving step !  then  endof
       endcase ;
   on entered-room ( room exit -- )   \ (a couple of frames for the room's own entry, then ours)
-      2drop  step @ entering = if  2 wait-t !  settling step !  then ;
+      2drop  settled-in check-t !  step @ entering = if  2 wait-t !  settling step !  then ;
 end-behaviour
 
 : saves-spawn ( -- id )  saving saves-state s" saves" spawn ;

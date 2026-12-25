@@ -95,8 +95,10 @@ $FF constant no-track
     -1 timer +!  timer @ 0=  skip? or if  no-track bgm  0 timer !  to-black step !  then ;
 
 \ ---- the sequence (GameOver_StateOthers / StateMode3: game_over) ----
+\ (The original hides the characters here (each one's +0x29) - Fiona gone at once out of the arms that
+\ hold her, him shown again by his own frame. They stay, as still as the room.)
 : freeze ( -- )   \ (the panic held - the camera still - the actors and the room still; the room still
-    panic-held state-flag-set  1 still!  0e cam-shake!  chars-hide   \ drawn, without the characters, from the room's next camera set)
+    panic-held state-flag-set  1 still!  0e cam-shake!   \ drawn from the room's next camera set)
     camera-id send camera-hold ;
 \ the mini-game's run over (SceneGame_SubTransition, Hewie played): it starts again in place -
 \ Fiona played again, the camera at its pace, the panic at rest, door $10C shut, this room's doors
@@ -113,6 +115,9 @@ $10C constant run-door   $81 constant run-again-exit
     off-map-37 -1 0 hewie-id send hewie-place
     story.base:slot-unload
     off-map-37 run-again-exit rooms-id send go-to-room ;
+\ OpenHuey's own: on from the latest save or checkpoint, if there is one (saves.fs); else, as the
+\ original always does, a fresh game from the title
+: from-the-save ( -- )  saves:go-on-from @ if  -1 saves:go-on? !  then  soft-reset ;
 : run ( -- )
     step @ case
         music-out of  0 0 30 music-id send music-op  no-track bgm  movie-close  freeze-world step !  endof   \ (the stage music and the room's track out)
@@ -131,7 +136,7 @@ $10C constant run-door   $81 constant run-again-exit
         to-black of  timer @ 30 < if  1 timer +!  then
                timer @ 30 = if  world-held state-flag-set  movie-close  restart step !  then  endof
         restart of  over-done step !  held @ if  movie-unhold  0 held !  then
-              hewie-played? if  run-again  else  soft-reset  then  endof   \ (to the title: a fresh game)
+              hewie-played? if  run-again  else  from-the-save  then  endof
     endcase ;
 \ a death in a movie (GameOver_StateMovie): no freeze, no wipe - its music at once, the movie
 \ stopped, its last picture kept over everything; the tints, then on as the others

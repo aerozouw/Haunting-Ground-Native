@@ -109,8 +109,11 @@ static int unpack(const char *to) {
         if (line[0] == 0) {
             continue;
         }
-        data = SDL_LoadFile(line, &size);
+        /* (SDL looks for a relative path in the app's own folder first, the APK after: the copy an
+         * older build left there goes, else it would be read and written over itself) */
         snprintf(path, sizeof(path), "%s/%s", to, line);
+        remove(path);
+        data = SDL_LoadFile(line, &size);
         ok = data != NULL && make_parents(path) && SDL_SaveFile(path, data, size);
         SDL_free(data);
         if (!ok) {

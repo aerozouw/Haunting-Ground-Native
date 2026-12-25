@@ -29,6 +29,7 @@ typedef struct GpuMesh {
     int nv;
     int skin;     /* a skinned mesh (render_skin_upload): its slot in the bones' buffer + 1; 0 none */
     int nbones;   /* ... its pose's bones (render_skin_pose) */
+    int lent;     /* its buffer is one of the pictures' own (render_mesh_stream): not its to free */
 } GpuMesh;
 
 /* what the picture looks like: changed freely (from Forth: the `gfx` fields); takes effect on
@@ -137,6 +138,8 @@ void render_texture_free(GpuTexture t);
 void render_mesh_upload(GpuMesh *g, const MeshVertex *v, int n);
 /* replace a mesh's vertices (meshes that change every frame) */
 void render_mesh_update(GpuMesh *g, const MeshVertex *v, int n);
+/* ... one refilled each picture it is drawn in, before it is: a buffer of that picture's own */
+void render_mesh_stream(GpuMesh *g, const MeshVertex *v, int n);
 void render_mesh_free(GpuMesh *g);
 /* a skinned mesh (a character): its bind-pose vertices with their bones and weights kept on the GPU,
  * posed there - the vertex shaders - by its bones' matrices as it is drawn (each vertex: place x the

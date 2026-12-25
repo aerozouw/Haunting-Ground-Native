@@ -508,10 +508,25 @@ static int video_next(Ply *p) {
     return 1;
 }
 
+/* three-level alpha (Sofdec's two kinds): a pixel's brightness says how much of it is there - none, half
+ * or all - and, within its band, how bright it is, in the band of all upside down. Which kind isn't
+ * said here: the one that keeps nothing up to 8 has its empty corners there, the other's are at black */
+typedef struct Alpha3 { int half, all; float dark, half_gain, bright, all_gain; } Alpha3;
+static const Alpha3 kAlpha3[2] = {
+    {48, 130, 68.0f, 255.0f / 55.0f, 247.0f, 255.0f / 111.0f},
+    {9, 134, 16.0f, 255.0f / 110.0f, 251.0f, 255.0f / 110.0f},
+};
+static const Alpha3 *alpha3_kind(const AvFramePrefix *f) {
+    const uint8_t *top = f->data[0], *low = top + (f->height - 1) * f->linesize[0];
+
+    return &kAlpha3[top[0] <= 8 && top[f->width - 1] <= 8 && low[0] <= 8 && low[f->width - 1] <= 8];
+}
+
 /* the ready frame into rgb (BT.601, TV range; alpha 0x80) */
 static void video_show(Ply *p) {
     const AvFramePrefix *f = p->frm;
     int full = p->compo == MOVIE_ALPHA_FULL, h = full ? f->height / 2 : f->height, x, y;
+    const Alpha3 *three = p->compo == MOVIE_ALPHA_3 && f->width > 0 && f->height > 0 ? alpha3_kind(f) : NULL;
 
     if (f->width != p->w || h != p->h || p->rgb == NULL) {
         p->w = f->width;
@@ -526,8 +541,19 @@ static void video_show(Ply *p) {
         uint8_t *o = p->rgb + (size_t)y * p->w * 4;
 
         for (x = 0; x < p->w; x++) {
-            int c = (py[x] - 16) * 298, d = pu[x / 2] - 128, e = pv[x / 2] - 128;
-            int r = (c + 409 * e + 128) >> 8, g = (c - 100 * d - 208 * e + 128) >> 8, b = (c + 516 * d + 128) >> 8;
+            int c = (py[x] - 16) * 298, d = pu[x / 2] - 128, e = pv[x / 2] - 128, level = 0xFF;
+            int r, g, b;
+
+            if (three != NULL) {
+                float v = py[x] < three->half ? 0.0f : py[x] < three->all ? ((float)py[x] - three->dark) * three->half_gain
+                                                                          : (three->bright - (float)py[x]) * three->all_gain;
+
+                level = py[x] < three->half ? 0 : py[x] < three->all ? 0x7F : 0xFF;
+                c = (int)((v < 0.0f ? 0.0f : v > 255.0f ? 255.0f : v) * 256.0f);
+            }
+            r = (c + 409 * e + 128) >> 8;
+            g = (c - 100 * d - 208 * e + 128) >> 8;
+            b = (c + 516 * d + 128) >> 8;
 
             o[0] = (uint8_t)(r < 0 ? 0 : r > 255 ? 255 : r);
             o[1] = (uint8_t)(g < 0 ? 0 : g > 255 ? 255 : g);
@@ -541,7 +567,7 @@ static void video_show(Ply *p) {
 
                 o[3] = (uint8_t)(a < 0 ? 0 : a > 255 ? 255 : a);
             } else {
-                o[3] = 0xFF;
+                o[3] = (uint8_t)level;
             }
             o += 4;
         }
