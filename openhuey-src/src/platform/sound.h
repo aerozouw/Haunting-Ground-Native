@@ -9,6 +9,7 @@
 
 /* open the audio device; 0 if there is none (the game goes on silent) */
 int sound_open(void);
+double sound_latency(void);   /* seconds from the mix to the ear, about */
 void sound_close(void);
 /* everything heard turned down (0..1: the options' volume) */
 void sound_gain(float g);

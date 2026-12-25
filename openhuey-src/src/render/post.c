@@ -237,6 +237,8 @@ static const char *kCompositeFs =
     "layout(location = 21) uniform float u_glow_k;\n"          /* its strength this frame (0: none) */
     "layout(binding = 9) uniform sampler2D u_shine;\n"         /* layer $14's bright parts, blurred */
     "layout(location = 22) uniform vec3 u_shine_col;\n"        /* in this colour (0: none) */
+    "layout(binding = 10) uniform sampler2D u_shade;\n"       /* the open doors' shadow (post_shade_*) */
+    "layout(location = 23) uniform float u_shade_k;\n"        /* (0: none) */
     "out vec4 o_color;\n"
     "uint mixu(uint x) {\n"   /* an integer hash (lowbias32): no patterns, on any GPU */
     "    x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16;\n"
@@ -275,7 +277,8 @@ static const char *kCompositeFs =
     "    }\n"
     /* the room's own look, on display values as the PS2 had them: tint, fog, bloom */
     "    vec3 s = pow(max(c, 0.0), vec3(1.0 / 2.2));\n"
-
+    /* (off the room only: the characters are drawn after layer 6) */
+    "    if (u_shade_k != 0.0) s = max(s - u_shade_k * texture(u_shade, v_uv).r * (1.0 - texture(u_mask, v_uv).b), 0.0);\n"
     "    vec3 soft = u_tint_glow.a != 0.0 || u_tint_contrast.a != 0.0 ? 3.0 * pow(max(texture(u_soft, v_uv).rgb, 0.0), vec3(1.0 / 2.2)) : vec3(0.0);\n"
     "    s += soft * u_tint_glow.rgb * u_tint_glow.a;\n"
     /* (the second colour sees the screen after the first: its blurred copy has the glow too) */
@@ -563,22 +566,9 @@ static const char *kShadeBlurFs =
     "            if (x != 0 || y != 0) s += texture(u_src, v_uv + vec2(x, y) * u_step).r;\n"
     "    o_color = vec4(min(s / 8.0, 1.0), 0.0, 0.0, 1.0);\n"
     "}\n";
-static const char *kShadeSubFs =
-    "#version 460 core\n"
-    "in vec2 v_uv;\n"
-    "layout(binding = 0) uniform sampler2D u_scene;\n"   /* (a copy of it) */
-    "layout(binding = 1) uniform sampler2D u_shade;\n"
-    "layout(location = 0) out vec4 o_color;\n"
-    "void main() {\n"
-    "    float b = texture(u_shade, v_uv).r * 0.5;\n"
-    "    if (b <= 0.0) discard;\n"
-    "    vec4 c = texelFetch(u_scene, ivec2(gl_FragCoord.xy), 0);\n"
-    "    vec3 d = max(pow(max(c.rgb, 0.0), vec3(1.0 / 2.2)) - b, 0.0);\n"
-    "    o_color = vec4(pow(d, vec3(2.2)), c.a);\n"
-    "}\n";
-static GLuint sShadeBlurProg, sShadeSubProg;
-static GLuint sShadeTex, sShadeDepth, sShadeFbo, sShadeBlur, sShadeBlurFbo, sShadeCopy, sShadeCopyFbo, sShadeOf;
-static int sShadeW, sShadeH;
+static GLuint sShadeBlurProg;
+static GLuint sShadeTex, sShadeFbo, sShadeBlur, sShadeBlurFbo, sShadeOf;
+static int sShadeW, sShadeH, sShadeOn;   /* (on: in the picture being drawn) */
 
 static int sBetween;      /* (post_between) */
 static int sGlowShown;    /* the glow pass was in the last tick's picture */
@@ -604,7 +594,6 @@ void post_init(void) {
     sSoftPrepProg = gl_program(kFullscreenVs, kSoftPrepFs, "soft layer");
     sSoftOverProg = gl_program(kFullscreenVs, kSoftOverFs, "soft layer over");
     sShadeBlurProg = gl_program(kFullscreenVs, kShadeBlurFs, "shadow buffer blur");
-    sShadeSubProg = gl_program(kFullscreenVs, kShadeSubFs, "shadow buffer off the screen");
     glCreateSamplers(1, &sLinear);   /* for the passes' inputs: bilinear, clamped */
     glSamplerParameteri(sLinear, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glSamplerParameteri(sLinear, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -807,6 +796,11 @@ void post_glow_end(void) {
     glViewport(0, 0, T.w, T.h);
 }
 
+/* The original draws the open doors' shadow into a buffer of its own in layer 6 and takes it off the
+ * screen there and then. Here that is put off to the end: the buffer is drawn when the scene is
+ * done and taken off in the composite - not over the characters, drawn after it. Leaving the scene's
+ * framebuffer half way (its depth and colour copied, then more drawn into it) lost the whole room on
+ * a phone's Mali GPU, which draws by tiles - and costs one the most. */
 int post_shade_begin(void) {
     static const float kNone[4] = {0, 0, 0, 0};
 
@@ -815,58 +809,42 @@ int post_shade_begin(void) {
     }
     if (sShadeTex == 0 || sShadeOf != T.depth) {
         if (sShadeTex != 0) {
-            GLuint fbos[3] = {sShadeFbo, sShadeBlurFbo, sShadeCopyFbo}, texs[4] = {sShadeTex, sShadeDepth, sShadeBlur, sShadeCopy};
+            GLuint fbos[2] = {sShadeFbo, sShadeBlurFbo}, texs[2] = {sShadeTex, sShadeBlur};
 
-            glDeleteFramebuffers(3, fbos);
-            glDeleteTextures(4, texs);
+            glDeleteFramebuffers(2, fbos);
+            glDeleteTextures(2, texs);
         }
         sShadeW = T.half_w;
         sShadeH = T.half_h;
         sShadeTex = texture2d(GL_R16F, sShadeW, sShadeH);
-        sShadeDepth = texture2d(GL_DEPTH32F_STENCIL8, sShadeW, sShadeH);
-        glCreateFramebuffers(1, &sShadeFbo);
-        glNamedFramebufferTexture(sShadeFbo, GL_COLOR_ATTACHMENT0, sShadeTex, 0);
-        glNamedFramebufferTexture(sShadeFbo, GL_DEPTH_STENCIL_ATTACHMENT, sShadeDepth, 0);
+        sShadeFbo = framebuffer(sShadeTex, 0);
         sShadeBlur = texture2d(GL_R16F, sShadeW, sShadeH);
         sShadeBlurFbo = framebuffer(sShadeBlur, 0);
-        sShadeCopy = texture2d(GL_RGBA16F, T.w, T.h);
-        sShadeCopyFbo = framebuffer(sShadeCopy, 0);
         sShadeOf = T.depth;
     }
-    /* the scene's depth so far, halved (the original copies its Z buffer down) */
     if (T.ms_fbo != 0) {
         glBlitNamedFramebuffer(T.ms_fbo, T.fbo, 0, 0, T.w, T.h, 0, 0, T.w, T.h, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
     }
-    glBlitNamedFramebuffer(T.fbo, sShadeFbo, 0, 0, T.w, T.h, 0, 0, sShadeW, sShadeH, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
     glClearNamedFramebufferfv(sShadeFbo, GL_COLOR, 0, kNone);
     glBindFramebuffer(GL_FRAMEBUFFER, sShadeFbo);
     glViewport(0, 0, sShadeW, sShadeH);
+    bind(0, T.depth, 0);   /* (the scene's depth: the shader tests against it) */
     return 1;
 }
 
 void post_shade_end(void) {
-    GLuint scene = T.ms_fbo != 0 ? T.ms_fbo : T.fbo;
-
-    glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
-    glDepthMask(GL_FALSE);
     glBindVertexArray(sEmptyVao);
     /* (a PS2 texel: 1/224 of the height down, 1/256 of a 4:3 picture's width across) */
     glProgramUniform2f(sShadeBlurProg, 0, (4.0f / 3.0f) * (float)sShadeH / 256.0f / (float)sShadeW, 1.0f / 224.0f);
     bind(0, sShadeTex, sLinear);
     fullscreen(sShadeBlurFbo, sShadeW, sShadeH, sShadeBlurProg);
-    glNamedFramebufferReadBuffer(scene, GL_COLOR_ATTACHMENT0);   /* (the screen so far, to read) */
-    glBlitNamedFramebuffer(scene, sShadeCopyFbo, 0, 0, T.w, T.h, 0, 0, T.w, T.h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-    bind(0, sShadeCopy, 0);
-    bind(1, sShadeBlur, sLinear);
-    glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);   /* (the bloom mask left be) */
-    fullscreen(scene, T.w, T.h, sShadeSubProg);
-    glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    bind(1, 0, 0);
     glBindVertexArray(0);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glDepthMask(GL_TRUE);
+    sShadeOn = 1;
+    post_glow_end();   /* (back to the scene's) */
 }
 
 void post_shine(uint32_t rgba) {
@@ -1142,6 +1120,9 @@ void post_finish(const PostCamera *cam, const RenderSettings *s, int x, int y, i
     bind(7, T.dof, sLinear);
     bind(8, sGlowTrail[sGlowCur], sLinear);
     glProgramUniform1f(sCompositeProg, 21, (sBetween ? sGlowShown : sGlowUsed) && sGlowTrail[0] != 0 ? 0.5f : 0.0f);
+    bind(10, sShadeBlur, sLinear);
+    glProgramUniform1f(sCompositeProg, 23, sShadeOn ? 0.5f : 0.0f);
+    sShadeOn = 0;
     bind(9, sShine.out, sLinear);
     if (sShine.drawn) {
         glProgramUniform3f(sCompositeProg, 22, sShineCol[0], sShineCol[1], sShineCol[2]);

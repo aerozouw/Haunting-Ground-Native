@@ -186,11 +186,24 @@ typedef struct Ply {
     int hist[2][2];
     float ring[AUD_RING * 2];
     unsigned rdPos, wrPos;   /* frames, wrapping in the ring */
+    int holding;               /* the sound waits for the clock */
+    uint64_t heard, skipped;   /* frames played so far, those left out to catch up among them */
     double frac;
     float last[2], cur[2];
 } Ply;
 
 static Ply *sPlaying;   /* the one movie whose sound is mixed */
+static int sGameClock;   /* the clock by game ticks (headless runs: the same frames each time) */
+
+/* the sound kept to the clock: it used to play on as its data came, and wherever that ran out - the
+ * stream holds the pictures' data well ahead of the sound's, and it was read only as far as the next
+ * picture needed - it waited, and stayed that much late for the rest of the movie. So the stream is
+ * read SOUND_AHEAD on, and the sound put back in its place once it is more than a little off */
+#define SOUND_AHEAD 1.5     /* seconds of it decoded ahead, */
+#define SOUND_QUEUE 240     /* unless this many pictures wait already (a silent movie) */
+#define SOUND_LATE 0.06     /* skipped ahead when this late */
+#define SOUND_EARLY 0.15    /* held when this early */
+#define LONG_STOP 1.0       /* longer than this from one tick to the next: the game was stopped */
 
 
 static size_t rd_file(void *user, uint8_t *buf, size_t n) { return disc_file_read(user, buf, n); }
@@ -333,8 +346,25 @@ static void sfd_render(float *out, int frames) {
     float g;
     int i;
 
-    if (p == NULL || p->paused || p->stat != STAT_PLAYING || p->adxHead != 1) {
+    if (p == NULL || p->paused || p->stat != STAT_PLAYING || p->adxHead != 1 || p->shownNo < 0) {
         return;
+    }
+    if (!sGameClock) {
+        double on = (double)(SDL_GetTicksNS() - p->lastTick) / 1e9;
+        double off = (double)p->heard / p->adxRate - (p->clock + (on < LONG_STOP ? on : 0.0));
+
+        p->holding = off > (p->holding ? 0.0 : SOUND_EARLY);
+        if (p->holding) {
+            return;
+        }
+        if (off < -SOUND_LATE) {
+            unsigned skip = (unsigned)(-off * p->adxRate), have = p->wrPos - p->rdPos;
+
+            skip = skip < have ? skip : have;
+            p->rdPos += skip;
+            p->heard += skip;
+            p->skipped += skip;
+        }
     }
     g = snd_db10(p->vol);
     step = (double)p->adxRate / SND_RATE;
@@ -353,6 +383,7 @@ static void sfd_render(float *out, int frames) {
             p->cur[0] = s[0];
             p->cur[1] = s[1];
             p->rdPos++;
+            p->heard++;
             p->frac -= 1.0;
         }
         out[2 * i] += (p->last[0] + (p->cur[0] - p->last[0]) * (float)fmin(p->frac, 1.0)) * g;
@@ -558,14 +589,13 @@ static void ply_close(Ply *p) {
     p->rgb = NULL;
 }
 
-static int sGameClock;   /* the clock by game ticks (headless runs: the same frames each time) */
-
 /* the frame to show now. By real time a tick comes a little early or late, and the clock starts
  * right on a frame's edge (29.97 of them a second to the game's 30 ticks: it stays by it for
  * seconds): the frame the clock is in was one shown twice, then one skipped, over and over. So the
  * next frame is shown up to half a frame early, and one skipped only once it is 1.5 late. */
 static int frame_due(const Ply *p) {
-    double at = p->clock * (p->fps > 0.0 ? p->fps : 30.0), ahead = at - p->shownNo;
+    double seen = p->clock - sound_latency();   /* (the picture as late as the sound is heard) */
+    double at = (sGameClock ? p->clock : seen > 0.0 ? seen : 0.0) * (p->fps > 0.0 ? p->fps : 30.0), ahead = at - p->shownNo;
 
     if (p->shownNo < 0) {
         return 0;
@@ -584,10 +614,14 @@ static void ply_update(Ply *p, int ticks) {
     if (p->stat != STAT_PLAYING) {
         return;
     }
+    snd_lock();
     if (!p->paused && p->shownNo >= 0) {
-        p->clock += sGameClock ? ticks / 30.0 : (double)(now - p->lastTick) / 1e9;
+        double on = (double)(now - p->lastTick) / 1e9;
+
+        p->clock += sGameClock ? ticks / 30.0 : on < LONG_STOP ? on : 0.0;
     }
     p->lastTick = now;
+    snd_unlock();
     for (;;) {
         int due = frame_due(p);
 
@@ -609,6 +643,12 @@ static void ply_update(Ply *p, int ticks) {
             }
         } else {
             p->ready = 0;   /* late: skipped */
+        }
+    }
+    while (p->flac == NULL && p->eof == 0 && p->adxHead >= 0 && p->queued < SOUND_QUEUE &&
+           (p->adxHead == 0 || p->wrPos - p->rdPos < (unsigned)(SOUND_AHEAD * p->adxRate))) {
+        if (!demux_one(p)) {   /* (the sound's data on from here, the pictures' queued) */
+            p->eof = 1;
         }
     }
     adx_pump(p);
@@ -709,6 +749,10 @@ int movie_open(const char *path) {
 void movie_close(void) {
     sound_stream(NULL);
     if (sPly != NULL) {
+        if (sPly->adxHead == 1 && sPly->adxRate > 0) {
+            fprintf(stderr, "sofdec: closed at %.1f s, %d ms of sound left out to keep up\n", sPly->clock,
+                    (int)(sPly->skipped * 1000 / (uint64_t)sPly->adxRate));
+        }
         ply_close(sPly);
         free(sPly);
         sPly = NULL;

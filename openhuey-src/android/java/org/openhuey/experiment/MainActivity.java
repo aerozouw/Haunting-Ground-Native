@@ -6,6 +6,12 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.content.res.ColorStateList;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -13,9 +19,15 @@ import android.os.Environment;
 import android.os.storage.StorageManager;
 import android.os.storage.StorageVolume;
 import android.provider.Settings;
+import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.View;
-import android.widget.Button;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.widget.CheckBox;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -29,26 +41,138 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
-/** EXPERIMENTAL start page: the self test, the disc images found, and the log. */
+/** EXPERIMENTAL start page: the game's own title picture and logo (TitleArt: from the player's disc
+ * image, never in the app) with the start and the disc's choice low on the left. */
 public class MainActivity extends Activity {
-    private LinearLayout list;
-    private int rounds;   /* (a search for each showing: an older one's answer dropped) */
+    private static final int GOLD = 0xffd9b878, IVORY = 0xfff1e8d8, INK = 0xff120d0c;
+
+    private ImageView banner, logo;
+    private TextView name, start, pick, note;
+    private int rounds;     /* (a search for each showing: an older one's answer dropped) */
+    private String artOf;   /* the image whose picture is up */
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        int p = (int) (20 * getResources().getDisplayMetrics().density);
-        list.setPadding(p, p, p, p);
-        ScrollView s = new ScrollView(this);
-        s.setFitsSystemWindows(true);
-        s.addView(list);
-        setContentView(s);
+        FrameLayout page = new FrameLayout(this);
+        page.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] {0xff2b1a18, 0xff140d10, 0xff07070a}));
+
+        banner = new ImageView(this);
+        banner.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        page.addView(banner, fill());
+        View shade = new View(this);   /* (dark on the left and below, for the words) */
+        shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.BL_TR, new int[] {0xd0080608, 0x38080608, 0x00080608}));
+        page.addView(shade, fill());
+
+        logo = new ImageView(this);
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        page.addView(logo, new FrameLayout.LayoutParams(dp(420), dp(124), Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+        ((FrameLayout.LayoutParams) logo.getLayoutParams()).topMargin = dp(56);
+        name = words("HAUNTING GROUND", 38, IVORY);   /* (no disc image yet: its name in plain letters) */
+        name.setTypeface(Typeface.create(Typeface.SERIF, Typeface.NORMAL));
+        name.setLetterSpacing(0.18f);
+        page.addView(name, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+        ((FrameLayout.LayoutParams) name.getLayoutParams()).topMargin = dp(92);
+
+        LinearLayout low = new LinearLayout(this);
+        low.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout row = new LinearLayout(this);
+        row.setBaselineAligned(false);
+        start = button("Mulai", true);
+        pick = button("Pilih ISO", false);
+        row.addView(start, new LinearLayout.LayoutParams(dp(176), dp(54)));
+        row.addView(pick, new LinearLayout.LayoutParams(dp(136), dp(54)));
+        ((LinearLayout.LayoutParams) pick.getLayoutParams()).leftMargin = dp(12);
+        low.addView(row);
+        note = words("", 13, 0xffcfc3b2);
+        note.setMaxLines(2);
+        note.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        note.setPadding(dp(2), dp(10), 0, 0);
+        low.addView(note, new LinearLayout.LayoutParams(dp(380), dp(48)));
+        page.addView(low, corner(Gravity.BOTTOM | Gravity.LEFT, 44, 14));
+
+        TextView more = words("Pengaturan", 15, 0xffd8cdbd);
+        more.setPadding(dp(16), dp(14), dp(16), dp(14));
+        more.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40ffffff), null, rounded(Color.WHITE, 0)));
+        more.setOnClickListener(v -> settingsPage());
+        page.addView(more, corner(Gravity.BOTTOM | Gravity.RIGHT, 28, 22));
+
+        pick.setOnClickListener(v -> {
+            if (allFiles()) {
+                browse(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS));
+            } else {
+                askAllFiles();
+            }
+        });
+        setContentView(page);
     }
 
     @Override protected void onResume() {
         super.onResume();
         show();
+    }
+
+    @Override public void onWindowFocusChanged(boolean on) {
+        super.onWindowFocusChanged(on);
+        if (!on) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController c = getWindow().getInsetsController();
+            c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            c.hide(WindowInsets.Type.systemBars());
+        } else {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        }
+    }
+
+    /* ---- pieces ---- */
+
+    private int dp(float v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private static FrameLayout.LayoutParams fill() {
+        return new FrameLayout.LayoutParams(-1, -1);
+    }
+
+    private FrameLayout.LayoutParams corner(int gravity, int side, int below) {
+        FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(-2, -2, gravity);
+        at.leftMargin = at.rightMargin = dp(side);
+        at.bottomMargin = dp(below);
+        return at;
+    }
+
+    private TextView words(String t, float size, int colour) {
+        TextView v = new TextView(this);
+        v.setText(t);
+        v.setTextSize(size);
+        v.setTextColor(colour);
+        v.setShadowLayer(dp(3), 0, dp(1), 0xcc000000);
+        return v;
+    }
+
+    private GradientDrawable rounded(int colour, int edge) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(colour);
+        d.setCornerRadius(dp(4));
+        if (edge != 0) {
+            d.setStroke(dp(1), edge);
+        }
+        return d;
+    }
+
+    private TextView button(String t, boolean main) {
+        TextView v = new TextView(this);
+        v.setText(t);
+        v.setTextSize(main ? 20 : 17);
+        v.setTextColor(main ? INK : IVORY);
+        v.setTypeface(Typeface.create(Typeface.SERIF, main ? Typeface.BOLD : Typeface.NORMAL));
+        v.setGravity(Gravity.CENTER);
+        v.setClickable(true);
+        v.setFocusable(true);
+        v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x50ffffff),
+                main ? rounded(GOLD, 0) : rounded(0x80100c0c, 0xb0d9b878), null));
+        return v;
     }
 
     private void askAllFiles() {
@@ -96,7 +220,8 @@ public class MainActivity extends Activity {
                     if (f == null || f.isDirectory()) {
                         browse(f);
                     } else if (Disc.isHauntingGround(f)) {
-                        play(f.getAbsolutePath());
+                        settings().edit().putString("iso", f.getAbsolutePath()).apply();
+                        show();
                     } else {
                         new AlertDialog.Builder(this)
                                 .setMessage(f.getName() + " bukan ISO Haunting Ground (Amerika atau Eropa), "
@@ -122,98 +247,96 @@ public class MainActivity extends Activity {
         return f.getName().toLowerCase(Locale.ROOT).endsWith(".iso");
     }
 
-    private void showFound(LinearLayout found, List<File> isos, List<File> others) {
-        found.removeAllViews();
-        for (File f : isos) {
-            Button v = new Button(this);
-            v.setText("Mainkan Haunting Ground: " + f.getName());
-            v.setAllCaps(false);
-            v.setOnClickListener(x -> play(f.getAbsolutePath()));
-            found.addView(v);
-            text(found, f.getParent(), 11);
-        }
-        if (isos.isEmpty()) {
-            text(found, "ISO Haunting Ground belum ditemukan di HP ini.", 15);
-        }
-        for (File f : others) {
-            text(found, "Dilewati, bukan Haunting Ground atau salinannya belum selesai: " + f.getName(), 12);
-        }
-    }
-
-    private void text(String t, float size) {
-        text(list, t, size);
-    }
-
-    private void text(LinearLayout to, String t, float size) {
-        TextView v = new TextView(this);
-        v.setText(t);
-        v.setTextSize(size);
-        v.setPadding(0, 12, 0, 12);
-        v.setTextIsSelectable(true);
-        to.addView(v);
-    }
-
-    private void button(String t, View.OnClickListener l) {
-        Button v = new Button(this);
-        v.setText(t);
-        v.setAllCaps(false);
-        v.setOnClickListener(l);
-        list.addView(v);
-    }
-
     private boolean allFiles() {
         return Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager();
     }
 
+    /** The page as things stand: the disc image chosen, else the first one found. */
     private void show() {
-        list.removeAllViews();
-        text("OpenHuey Android (eksperimen)", 22);
-        text("1. Tes mesin: tidak butuh ISO. Harus terlihat kubus emas berputar, angka fps, dan tombol sentuh yang menyala saat ditekan.", 15);
-        CheckBox smooth = new CheckBox(this);
-        smooth.setText("60 fps (percobaan). Matikan kalau gambar aneh atau HP panas.");
-        smooth.setChecked(smooth());
-        smooth.setOnCheckedChangeListener((v, on) -> settings().edit().putBoolean("smooth", on).apply());
-        list.addView(smooth);
-        button("Mulai tes mesin", v -> play("--no-title", "--mod", "selftest/mod", "--eval", SELF_TEST, "selftest/data"));
-
-        text("2. Main game: butuh ISO Haunting Ground (Amerika atau Eropa) dari disc milikmu. "
-                + "Salin dulu file .iso dari laptop ke HP, misalnya ke folder Download.", 15);
-        if (!allFiles()) {
-            button("Izinkan membaca file di HP", v -> askAllFiles());
-        }
-        final LinearLayout found = new LinearLayout(this);
-        found.setOrientation(LinearLayout.VERTICAL);
-        list.addView(found);
-        text(found, "Mencari file ISO...", 15);
         final int round = ++rounds;
+        final String chosen = settings().getString("iso", null);
+        final boolean may = allFiles();
+        ready(null, may ? "Mencari ISO Haunting Ground di HP..." : "Izinkan dulu aplikasi ini membaca file di HP.");
+        if (!may) {
+            start.setText("Izinkan");
+            start.setAlpha(1.0f);
+            start.setOnClickListener(v -> askAllFiles());
+        }
         new Thread(() -> {   /* (the whole storage looked through: not on the screen's thread) */
+            File iso = chosen != null && Disc.isHauntingGround(new File(chosen)) ? new File(chosen) : null;
             List<File> isos = new ArrayList<>(), others = new ArrayList<>();
-            find(getExternalFilesDir(null), 1, isos, others);
-            if (allFiles()) {
-                find(Environment.getExternalStorageDirectory(), 6, isos, others);
+            if (iso == null) {
+                find(getExternalFilesDir(null), 1, isos, others);
+                if (isos.isEmpty() && may) {
+                    find(Environment.getExternalStorageDirectory(), 6, isos, others);
+                }
+                iso = isos.isEmpty() ? null : isos.get(0);
             }
+            final File found = iso;
+            final TitleArt art = found != null && !found.getPath().equals(artOf) ? TitleArt.from(Disc.titleTextures(found)) : null;
             runOnUiThread(() -> {
-                if (round == rounds && !isDestroyed()) {
-                    showFound(found, isos, others);
+                if (round != rounds || isDestroyed()) {
+                    return;
+                }
+                if (found != null) {
+                    ready(found, found.getName());
+                    settings().edit().putString("iso", found.getPath()).apply();
+                } else if (may) {
+                    ready(null, "ISO Haunting Ground belum ditemukan. Salin ke HP, lalu ketuk Pilih ISO.");
+                }
+                if (art != null) {
+                    artOf = found.getPath();
+                    /* (the PS2's 512 x 448 is a 4:3 screen: the picture 16:9 on it, the logo as much wider) */
+                    banner.setImageBitmap(Bitmap.createScaledBitmap(art.picture, 1280, 720, true));
+                    logo.setImageBitmap(Bitmap.createScaledBitmap(art.logo, 1280, 377, true));
+                    name.setVisibility(View.GONE);
+                    banner.setAlpha(0.0f);
+                    logo.setAlpha(0.0f);
+                    banner.animate().alpha(1.0f).setDuration(500);
+                    logo.animate().alpha(1.0f).setDuration(900);
                 }
             });
         }).start();
-        button("Pilih file ISO sendiri", v -> {
-            if (allFiles()) {
-                browse(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS));
-            } else {
-                askAllFiles();
-            }
-        });
-        button("Cari lagi", v -> show());
+    }
 
-        text("3. Log terakhir", 15);
-        button("Salin log", v -> {
-            ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
-                    .setPrimaryClip(ClipData.newPlainText("openhuey.log", log(100000)));
-            Toast.makeText(this, "Log disalin", Toast.LENGTH_SHORT).show();
-        });
-        text(log(3000), 11);
+    private void ready(File iso, String what) {
+        start.setText("Mulai");
+        start.setAlpha(iso != null ? 1.0f : 0.45f);
+        start.setOnClickListener(iso != null ? v -> play(iso.getAbsolutePath()) : null);
+        note.setText(what);
+    }
+
+    /** The rest: how smooth, the self test, the last log. */
+    private void settingsPage() {
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(dp(24), dp(12), dp(24), dp(12));
+        CheckBox smooth = new CheckBox(this);
+        smooth.setText("60 fps (matikan kalau HP terlalu panas)");
+        smooth.setTextSize(16);
+        smooth.setChecked(smooth());
+        smooth.setOnCheckedChangeListener((v, on) -> settings().edit().putBoolean("smooth", on).apply());
+        list.addView(smooth);
+        TextView log = new TextView(this);
+        log.setText(log(3000));
+        log.setTextSize(11);
+        log.setTextIsSelectable(true);
+        log.setPadding(0, dp(12), 0, 0);
+        list.addView(log);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(list);
+        new AlertDialog.Builder(this)
+                .setTitle("Pengaturan (OpenHuey Android, eksperimen)")
+                .setView(scroll)
+                .setPositiveButton("Tutup", null)
+                .setNeutralButton("Tes mesin", (d, i) ->
+                        play("--no-title", "--mod", "selftest/mod", "--eval", SELF_TEST, "selftest/data"))
+                .setNegativeButton("Salin log", (d, i) -> {
+                    ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                            .setPrimaryClip(ClipData.newPlainText("openhuey.log", log(100000)));
+                    Toast.makeText(this, "Log disalin", Toast.LENGTH_SHORT).show();
+                })
+                .show();
     }
 
     private SharedPreferences settings() {

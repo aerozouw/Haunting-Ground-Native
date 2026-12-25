@@ -1,4 +1,5 @@
 #include "touch.h"
+#include "touchicons.h"
 
 #include "../render/render.h"
 
@@ -6,25 +7,33 @@
 #include <stdio.h>
 #include <string.h>
 
-/* places in units of the window's height, from the right edge (x < 0) or the left, and from the top */
+/* a button's icon in each mode (NONE: not there), its place in units of the window's height, from
+ * the right edge (x < 0) or the left, and from the top */
+#define NONE (-1)
+#define ICON_SIZE 256
 typedef struct TouchButton {
-    const char *label;
+    int icon[4];
     float x, y, r;
     SDL_Scancode key;
+    float menu_x, menu_y;   /* its place in a menu (0: the same) */
 } TouchButton;
 
 static const TouchButton kButtons[] = {
-    {"O", -0.14f, 0.66f, 0.085f, SDL_SCANCODE_C},   /* circle */
-    {"X", -0.32f, 0.84f, 0.085f, SDL_SCANCODE_X},   /* cross: run */
-    {"SQ", -0.50f, 0.66f, 0.085f, SDL_SCANCODE_Z},  /* square */
-    {"TR", -0.32f, 0.48f, 0.085f, SDL_SCANCODE_V},  /* triangle */
-    {"L1", 0.14f, 0.09f, 0.065f, SDL_SCANCODE_Q},
-    {"R1", -0.14f, 0.09f, 0.065f, SDL_SCANCODE_E},
-    {"R3", -0.34f, 0.09f, 0.065f, SDL_SCANCODE_F},
-    {"MENU", 0.36f, 0.09f, 0.065f, SDL_SCANCODE_TAB},
-    {"START", 0.58f, 0.09f, 0.065f, SDL_SCANCODE_RETURN},
+    {{ICON_HAND, NONE, NONE, NONE}, -0.20f, 0.74f, 0.105f, SDL_SCANCODE_C},            /* circle: the action */
+    {{ICON_RUN, ICON_YES, NONE, NONE}, -0.45f, 0.84f, 0.090f, SDL_SCANCODE_X},         /* cross */
+    {{ICON_KICK, ICON_SORT, NONE, NONE}, -0.41f, 0.60f, 0.080f, SDL_SCANCODE_Z},       /* square */
+    {{ICON_DROP, ICON_NO, NONE, ICON_SKIP}, -0.18f, 0.49f, 0.070f, SDL_SCANCODE_V},    /* triangle */
+    {{ICON_CROUCH, ICON_LEFT, NONE, NONE}, -0.66f, 0.70f, 0.070f, SDL_SCANCODE_Q, -0.86f, 0.86f},     /* L1 */
+    {{ICON_BACK, ICON_RIGHT, NONE, NONE}, -0.68f, 0.89f, 0.070f, SDL_SCANCODE_E, -0.67f, 0.86f},      /* R1 */
+    {{ICON_PAW, NONE, NONE, NONE}, -0.37f, 0.39f, 0.070f, SDL_SCANCODE_F},             /* R3: to Hewie */
+    {{ICON_BAG, NONE, NONE, NONE}, -0.13f, 0.12f, 0.070f, SDL_SCANCODE_TAB},           /* select: the menu */
+    {{ICON_PAUSE, NONE, ICON_PAUSE, ICON_PLAY}, 0.13f, 0.12f, 0.065f, SDL_SCANCODE_RETURN},   /* start */
 };
 #define NBUTTONS (int)(sizeof(kButtons) / sizeof(kButtons[0]))
+
+static int sMode;
+
+void touch_mode(int mode) { sMode = mode; }
 
 #define STICK_RADIUS 0.16f   /* (a finger this far from where it landed: the stick right over) */
 #define STICK_DEAD 0.2f
@@ -55,16 +64,22 @@ void touch_open(void) {
 }
 
 static float button_x(const TouchButton *b) {
-    return b->x < 0.0f ? sAspect + b->x : b->x;
+    float x = sMode == TOUCH_MENU && b->menu_x != 0.0f ? b->menu_x : b->x;
+
+    return x < 0.0f ? sAspect + x : x;
+}
+
+static float button_y(const TouchButton *b) {
+    return sMode == TOUCH_MENU && b->menu_y != 0.0f ? b->menu_y : b->y;
 }
 
 static int button_at(float x, float y) {
     int i;
 
     for (i = 0; i < NBUTTONS; i++) {
-        float dx = x - button_x(&kButtons[i]), dy = y - kButtons[i].y, r = kButtons[i].r * 1.15f;
+        float dx = x - button_x(&kButtons[i]), dy = y - button_y(&kButtons[i]), r = kButtons[i].r * 1.15f;
 
-        if (dx * dx + dy * dy < r * r) {
+        if (kButtons[i].icon[sMode] != NONE && dx * dx + dy * dy < r * r) {
             return i;
         }
     }
@@ -135,7 +150,7 @@ void touch_event(const SDL_Event *e, Input *in) {
 
             in->pressed[k] = true;
             f->kind = SPENT;
-        } else if (e->type == SDL_EVENT_FINGER_UP && SDL_GetTicksNS() - f->at < TAP_NS) {
+        } else if (sMode != TOUCH_MENU && e->type == SDL_EVENT_FINGER_UP && SDL_GetTicksNS() - f->at < TAP_NS) {
             in->pressed[SDL_SCANCODE_C] = true;
             sTapped[SDL_SCANCODE_C] = true;
         }
@@ -196,14 +211,14 @@ void touch_poll(Input *in, bool *held) {
     }
 }
 
-/* OPENHUEY_FPS set (the Android app does): the pictures drawn in the last second and the longest
- * wait between two, at the top; every tenth second to the log too */
-static void draw_rate(int w, float scale) {
+/* OPENHUEY_FPS set (the Android app does): the pictures shown in the last second and the longest
+ * wait between two (at 60 a second 16.7 ms at best), at the top; every tenth second to the log too */
+static char sRate[64];
+
+void touch_shown(void) {
     static int sOn = -1, sFrames, sLines;
     static Uint64 sFrom, sLast, sWorst;
-    static char sLine[64];
     Uint64 now = SDL_GetTicksNS();
-    int n;
 
     if (sOn < 0) {
         sOn = SDL_getenv("OPENHUEY_FPS") != NULL;
@@ -218,48 +233,76 @@ static void draw_rate(int w, float scale) {
     }
     sLast = now;
     if (now - sFrom >= SDL_NS_PER_SECOND) {
-        SDL_snprintf(sLine, sizeof(sLine), "%.0f fps, %d ms", (double)sFrames * 1e9 / (double)(now - sFrom),
-                     (int)(sWorst / SDL_NS_PER_MS));
+        SDL_snprintf(sRate, sizeof(sRate), "%.0f fps  %.0f ms", (double)sFrames * 1e9 / (double)(now - sFrom),
+                     (double)sWorst / SDL_NS_PER_MS);
         if (sLines++ % 10 == 0) {
-            fprintf(stderr, "rate: %s\n", sLine);
+            fprintf(stderr, "rate: %s\n", sRate);
         }
         sFrames = 0;
         sWorst = 0;
         sFrom = now;
     }
-    n = (int)strlen(sLine);
-    render_text(((float)w - render_text_width(scale, n)) / 2.0f, render_line_height(scale) * 3.0f, scale, 0xFFFFFFB0, sLine, n);
+}
+
+static GpuTexture icon(int which) {
+    static GpuTexture sIcons[ICON_COUNT];
+
+    if (sIcons[which] == 0) {
+        static uint8_t px[ICON_SIZE * ICON_SIZE * 4];
+
+        touchicon_draw(which, px, ICON_SIZE);
+        sIcons[which] = render_texture(px, ICON_SIZE, ICON_SIZE);
+    }
+    return sIcons[which];
+}
+
+static void put(int which, float x, float y, float r, uint32_t rgba) {
+    render_image(icon(which), x - r, y - r, r * 2.0f, r * 2.0f, rgba);
 }
 
 void touch_draw(int w, int h) {
-    float u = (float)h, scale = (float)h / 360.0f;
+    const float u = (float)h, scale = u >= 900.0f ? 3.0f : 2.0f;
     int i, k;
 
-    draw_rate(w, scale);
+    if (sRate[0] != 0) {
+        const float small = scale - 1.0f;
+        const int n = (int)strlen(sRate);
+
+        render_text(((float)w - render_text_width(small, n)) / 2.0f, render_line_height(small), small, 0xFFFFFF90, sRate, n);
+    }
     if (!sSeen || h <= 0) {
         return;
     }
+    render_blend_2d(0, 0);
     sAspect = (float)w / (float)h;
     for (i = 0; i < NBUTTONS; i++) {
         const TouchButton *b = &kButtons[i];
-        float x = button_x(b) * u, y = b->y * u, r = b->r * u * 0.8f;
-        int n = (int)strlen(b->label), down = 0;
+        float x = button_x(b) * u, y = button_y(b) * u, r = b->r * u;
+        int down = 0;
 
+        if (b->icon[sMode] == NONE) {
+            continue;
+        }
         for (k = 0; k < 10; k++) {
             down |= sFinger[k].kind == BUTTON && sFinger[k].button == i;
         }
-        render_rect(x - r, y - r, r * 2.0f, r * 2.0f, down ? 0xFFFFFF60 : 0xFFFFFF1C);
-        render_text(x - render_text_width(scale, n) / 2.0f, y - render_line_height(scale) / 2.0f, scale, 0xFFFFFF90,
-                    b->label, n);
+        put(ICON_DISC, x, y, r, down ? 0xB8925AB0 : 0x14101080);
+        put(ICON_RING, x, y, r, down ? 0xFFE9C0E0 : 0xC8AA78A0);
+        put(b->icon[sMode], x, y, r * 0.74f, down ? 0xFFFFFFFF : 0xF0E6D4C8);
     }
     for (k = 0; k < 10; k++) {
         const Finger *f = &sFinger[k];
 
         if (f->kind == STICK) {
-            float r = STICK_RADIUS * u, d = r * 0.3f;
+            float r = STICK_RADIUS * u, dx = (f->x - f->x0) * u, dy = (f->y - f->y0) * u, far = hypotf(dx, dy);
 
-            render_rect(f->x0 * u - r, f->y0 * u - r, r * 2.0f, r * 2.0f, 0xFFFFFF14);
-            render_rect(f->x * u - d, f->y * u - d, d * 2.0f, d * 2.0f, 0xFFFFFF50);
+            if (far > r) {
+                dx *= r / far;
+                dy *= r / far;
+            }
+            put(ICON_DISC, f->x0 * u, f->y0 * u, r, 0x14101060);
+            put(ICON_RING, f->x0 * u, f->y0 * u, r, 0xC8AA7880);
+            put(ICON_DISC, f->x0 * u + dx, f->y0 * u + dy, r * 0.42f, 0xF0E6D490);
         }
     }
     render_end();

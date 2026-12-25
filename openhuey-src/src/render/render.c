@@ -835,8 +835,11 @@ static const char *kShadeVs =
 static const char *kShadeFs =
     "#version 460 core\n"
     "in vec2 v_ca;\n"
+    "layout(binding = 0) uniform sampler2D u_depth;\n"   /* the scene's (this buffer: half its size) */
+    "layout(location = 1) uniform vec2 u_size;\n"        /* this buffer's */
     "layout(location = 0) out vec4 o_color;\n"
-    "void main() { vec2 ca = v_ca * gl_FragCoord.w; o_color = vec4(ca.x, 0.0, 0.0, ca.y); }\n";
+    "void main() { if (gl_FragCoord.z >= texture(u_depth, gl_FragCoord.xy / u_size).r) discard;\n"
+    "              vec2 ca = v_ca * gl_FragCoord.w; o_color = vec4(ca.x, 0.0, 0.0, ca.y); }\n";
 
 int render_shade_begin(void) {
     if (!post_shade_begin()) {
@@ -857,8 +860,13 @@ int render_shade_begin(void) {
     }
     glUseProgram(R.shade_prog);
     glBindVertexArray(R.shade_vao);
-    glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LESS);
+    {
+        GLint vp[4];
+
+        glGetIntegerv(GL_VIEWPORT, vp);
+        glProgramUniform2f(R.shade_prog, 1, (float)vp[2], (float)vp[3]);
+    }
+    glDisable(GL_DEPTH_TEST);
     glDepthMask(GL_FALSE);
     glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
     glEnable(GL_BLEND);

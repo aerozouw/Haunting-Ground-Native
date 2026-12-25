@@ -2,6 +2,7 @@
 #include "sound.h"
 
 #include <SDL3/SDL.h>
+#include <stdio.h>
 #include <string.h>
 
 static SDL_AudioStream *sStream;
@@ -47,6 +48,24 @@ int sound_open(void) {
     }
     SDL_ResumeAudioStreamDevice(sStream);
     return 1;
+}
+
+/* seconds from the mix to the ear, about: two of the device's buffers */
+double sound_latency(void) {
+    static double latency = -1.0;
+
+    if (latency < 0.0) {
+        SDL_AudioSpec spec;
+        int frames = 0;
+
+        latency = 0.0;
+        if (sStream != NULL && SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(sStream), &spec, &frames) && spec.freq > 0) {
+            latency = 2.0 * frames / spec.freq;
+            latency = latency > 0.15 ? 0.15 : latency;
+            fprintf(stderr, "sound: %d a second, %d at a time, %s\n", spec.freq, frames, SDL_GetCurrentAudioDriver());
+        }
+    }
+    return latency;
 }
 
 static float sGain = 1.0f, sFade = 1.0f;   /* the options' volume; the game's fade over it */

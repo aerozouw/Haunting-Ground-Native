@@ -61,6 +61,12 @@ static void p_exit_status(Forth *f, Word *w) {   /* ( n -- ) a test's exit statu
     (void)w;
     sTestStatus = (int)forth_pop(f);
 }
+static int sAsking;   /* a message is up, which the buttons answer (for this many pictures yet) */
+static void p_touch_asks(Forth *f, Word *w) {   /* ( flag -- ) a message is up: the touch buttons answer it */
+    (void)w;
+    sAsking = forth_pop(f) != 0 ? 4 : 0;
+}
+
 static void p_error_count(Forth *f, Word *w) {   /* ( -- n ) errors raised (not in `catch`) so far */
     (void)w;
     forth_push(f, forth_errors(f));
@@ -743,6 +749,42 @@ static void keep_tick(Engine *e) {
     }
 }
 
+#define IN_PLAY 0x28       /* (scripts/flag-names.fs in-play: no title) */
+static int state_flag(int n) { return (int)(gProgress.state[n / 32] >> (n % 32) & 1u); }
+
+/* (sSmooth) a picture is done sooner or later in its turn, and on a screen of 120 a second that made
+ * it one turn early or late: 8 or 25 ms, not 17. So it is held till 4 ms before its time, and the
+ * screen takes it at the same turn each time */
+static Uint64 sShownAt;    /* the last picture's swap returned */
+static int sHold;
+#define HOLD_EARLY 4100000u
+
+static void hold_picture(void) {
+    static Uint64 from, waited;
+    static int shown, slow;
+    const Uint64 half = 500000000u / TICKS_PER_SECOND;
+    Uint64 now = SDL_GetTicksNS();
+
+    if (!sHold) {
+        return;
+    }
+    if (now < sShownAt + half - HOLD_EARLY) {
+        SDL_DelayPrecise(sShownAt + half - HOLD_EARLY - now);
+        waited++;
+    }
+    shown++;
+    if (now - from >= SDL_NS_PER_SECOND) {   /* (a screen whose turns don't fit 60, or too much to draw: not held) */
+        slow = from != 0 && now - from < 1500000000u && waited > 0 && shown < 55 ? slow + 1 : 0;
+        if (slow >= 3) {
+            sHold = 0;
+            fprintf(stderr, "openhuey: pictures no longer held for the screen\n");
+        }
+        from = now;
+        shown = 0;
+        waited = 0;
+    }
+}
+
 static void draw(Engine *e) {
     Mat4 proj, view, vp;
     RoomView rv;
@@ -780,11 +822,13 @@ static void draw(Engine *e) {
     rv = room_view(&proj, &view, e->camera.pos, e->camera.znear, e->camera.zfar);
     use_blockers(e, &rv);
     for (layer = 0; layer < 0x1E; layer++) {   /* the room's layers and the characters' in order */
-        if (layer == 6) {
-            draw_door_shades(e, &rv);
-        }
         draw_layer(e, &vp, &view, layer);
     }
+    draw_reflections(e, &proj, &view, &vp);
+    for (layer = 0x1E; layer < LAST_LAYER; layer++) {   /* (the later layers: in front of a reflection over everything) */
+        draw_layer(e, &vp, &view, layer);
+    }
+    /* (what is drawn into other buffers only now, the scene's done: see post_shade_begin) */
     for (i = 0; i < MAX_ACTORS && !(e->actors[i].used && e->actors[i].layer == 0x1C); i++) {
     }
     if (i < MAX_ACTORS && post_soft_begin()) {   /* layer $1C: drawn softened (at half size) */
@@ -799,13 +843,10 @@ static void draw(Engine *e) {
         }
         post_soft_end();
     }
-    draw_reflections(e, &proj, &view, &vp);
-    for (layer = 0x1E; layer < LAST_LAYER; layer++) {   /* (the later layers: in front of a reflection over everything) */
-        draw_layer(e, &vp, &view, layer);
-    }
     render_fog_after(0);
     things_draw(e->room.id, &vp);   /* the things lying about (their sprites written for the next) */
     draw_props(e, &vp);   /* a mod's own models (props.h) */
+    draw_door_shades(e, &rv);
     if (sprites_glowing() && post_glow_begin()) {   /* the glow pass: the glowing ones again */
         sprites_draw_glow(&vp);
         post_glow_end();
@@ -837,9 +878,15 @@ the_2d:
         e->screenshot[0] = 0;
     }
     console_draw(&e->console, e->width, e->height);
+    touch_mode(movie_status() == MOVIE_PLAYING ? (movie_paused() ? TOUCH_MOVIE_PAUSED : TOUCH_MOVIE)
+               : e->paused || sAsking > 0 || !state_flag(IN_PLAY) ? TOUCH_MENU : TOUCH_PLAY);
+    sAsking -= sAsking > 0;
     touch_draw(e->width, e->height);
     render_end();
+    hold_picture();
     platform_swap();
+    sShownAt = SDL_GetTicksNS();
+    touch_shown();
 }
 
 /* the game's Forth and its scripts (game.fs spawns the actors: the title first) */
@@ -887,6 +934,7 @@ static void start_scripts(Engine *e, int hidden) {
     forth_report_crashes(e->forth);   /* (a crash names the Forth words running) */
     bind_update(e->forth);
     forth_set_effect(e->forth, forth_prim(e->forth, "exit-status", p_exit_status), "( n -- )");
+    forth_set_effect(e->forth, forth_prim(e->forth, "touch-asks", p_touch_asks), "( flag -- )");
     forth_set_effect(e->forth, forth_prim(e->forth, "error-count", p_error_count), "( -- n )");
     forth_constant(e->forth, "hidden?", hidden ? -1 : 0);   /* (no window: tests, screenshots - no title, a new game at once; --title: the title even so) */
     forth_constant(e->forth, "full-tests?", sFullTests ? -1 : 0);   /* (a full test run: the long tests too) */
@@ -937,9 +985,11 @@ int main(int argc, char **argv) {
     static const bool kNoKeys[SDL_SCANCODE_COUNT];
     Engine *e = &gEngine;
     Options opt;
-    Uint64 last, lag = 0;
+    Uint64 last;
+    Sint64 lag = 0;
     int typing = 0;   /* SDL's text input on (the console open) */
-    const Uint64 tick_ns = 1000000000ull / TICKS_PER_SECOND;
+    const Sint64 tick_ns = 1000000000ll / TICKS_PER_SECOND;
+    Sint64 early = 0;     /* (sSmooth) how much before its time a picture may be begun */
     long frame = 0;
     int fullscreen = 0;   /* (the window as it is) */
     int whole = 0;        /* (sSmooth) the tick's own picture still to draw */
@@ -1019,6 +1069,15 @@ int main(int argc, char **argv) {
     }
 
     fprintf(stderr, "openhuey: %d pictures a second\n", sSmooth ? 60 : 30);
+    if (sSmooth && opt.frames == 0) {
+        /* the screen's own rhythm sets the pace: a swap returns as the screen takes the picture, a
+         * little before or after the next one's time by our clock - which waited it out, then just
+         * missed the screen's next turn, time and again. What it is early by is owed: lag goes below 0,
+         * so the game's speed stays its own */
+        early = 4000000;
+        sHold = 1;
+        SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_HIGH);
+    }
     last = SDL_GetTicksNS();
     while (!forth_bye(e->forth)) {
         Uint64 now = SDL_GetTicksNS();
@@ -1054,12 +1113,12 @@ int main(int argc, char **argv) {
         /* fixed ticks: as many as real time asks for - in --frames runs exactly one a frame, whatever
          * the time (else a faster or slower frame gave another count of ticks: not the same frames
          * each run) */
-        lag += now - last;
+        lag += (Sint64)(now - last);
         last = now;
         if (opt.frames > 0) {
             lag = tick_ns;
         }
-        while (lag >= tick_ns && ticks < 4) {
+        while (lag >= tick_ns - early && ticks < 4 && !(whole && early > 0 && lag < tick_ns)) {
             engine_tick(e);
             memset(e->input.pressed, 0, sizeof(e->input.pressed));   /* presses count once */
             e->input.mouse_dx = e->input.mouse_dy = 0;
@@ -1083,7 +1142,7 @@ int main(int argc, char **argv) {
                     continue;
                 }
             }
-            if (whole && (lag >= tick_ns / 2 || opt.frames > 0)) {
+            if (whole && (lag >= tick_ns / 2 - early || opt.frames > 0)) {
                 whole = 0;
                 draw(e);
                 if (opt.frames > 0 && ++frame >= opt.frames) {
@@ -1092,14 +1151,14 @@ int main(int argc, char **argv) {
                 continue;
             }
             {
-                Uint64 due = whole ? tick_ns / 2 : tick_ns;
+                Sint64 wait = (whole ? tick_ns / 2 : tick_ns) - early - lag;
 
-                SDL_DelayNS(due - lag > 2000000ull ? due - lag - 1000000ull : 0);
+                SDL_DelayNS(wait > 2000000 ? (Uint64)wait - 1000000u : 0);
             }
             continue;
         }
         if (ticks == 0 && opt.frames == 0) {   /* (the picture changes only with a tick: 30 a second) */
-            SDL_DelayNS(tick_ns - lag > 2000000ull ? tick_ns - lag - 1000000ull : 0);
+            SDL_DelayNS(tick_ns - lag > 2000000 ? (Uint64)(tick_ns - lag) - 1000000u : 0);
             continue;
         }
         draw(e);

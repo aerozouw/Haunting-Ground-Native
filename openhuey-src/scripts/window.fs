@@ -105,7 +105,7 @@ create cursor-text  cursor-glyph c,
     picked @ message-option-at  {: pg line col :}
     cursor-text 1  line line-start line col indent +  scale @ 10 * -  line line-y  cursor-palette palette-words ;
 : draw ( -- )
-    text-layer ui-clear
+    text-layer ui-clear  open? touch-asks
     open? 0= if  exit  then
     shown @ message-layout drop   \ (the C layout is one at a time: lay it out again to read it)
     page @ message-lines measure  boxed? if  panel  then
