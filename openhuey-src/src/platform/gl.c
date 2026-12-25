@@ -13,6 +13,11 @@ GL_DSA_FUNCTIONS(GL_DEFINE)
 static int sLow;           /* the 3.3 path */
 static int sAnisotropy;    /* anisotropic filtering there */
 static int sMaxSamples = 1;
+#ifdef HGA_GLES
+static const int sEs = 1;   /* OpenGL ES 3.2 (Android): the 3.3 path with ES's own differences */
+#else
+static const int sEs = 0;
+#endif
 
 /* ---- the 3.3 path's own: the functions the fallbacks are made of (all in 3.3 core) ---- */
 
@@ -358,6 +363,7 @@ static void APIENTRY f_glCreateTextures(GLenum target, GLsizei n, GLuint *t) {
 static void format_of(GLenum internal, GLenum *format, GLenum *type) {
     switch (internal) {
     case GL_R8: *format = GL_RED; *type = GL_UNSIGNED_BYTE; break;
+    case GL_RGB8: *format = GL_RGB; *type = GL_UNSIGNED_BYTE; break;
     case GL_RG8: *format = GL_RG; *type = GL_UNSIGNED_BYTE; break;
     case GL_R16F: *format = GL_RED; *type = GL_FLOAT; break;
     case GL_RGBA16F: *format = GL_RGBA; *type = GL_FLOAT; break;
@@ -572,6 +578,43 @@ static void APIENTRY f_glReadnPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLe
     c_glReadPixels(x, y, w, h, format, type, data);
 }
 
+/* ---- OpenGL ES 3.2: what it has under another name, or not at all ---- */
+#ifdef HGA_GLES
+typedef void (APIENTRY *HGA_GLDEPTHRANGEF)(GLfloat, GLfloat);
+static HGA_GLDEPTHRANGEF sDepthRangef;
+
+static void APIENTRY es_depth_range(GLdouble n, GLdouble f) {
+    sDepthRangef((GLfloat)n, (GLfloat)f);
+}
+
+/* (ES has only glDrawBuffers, and its entry i may only be attachment i or none) */
+static void APIENTRY es_draw_buffer(GLenum buf) {
+    GLenum bufs[4] = {GL_NONE, GL_NONE, GL_NONE, GL_NONE};
+    GLsizei n = 1;
+
+    if (buf >= GL_COLOR_ATTACHMENT0 && buf < GL_COLOR_ATTACHMENT0 + 4) {
+        n = (GLsizei)(buf - GL_COLOR_ATTACHMENT0) + 1;
+        bufs[n - 1] = buf;
+    } else {
+        bufs[0] = buf;
+    }
+    c_glDrawBuffers(n, bufs);
+}
+
+static void *gl_address(const char *name) {
+    if (strcmp(name, "glDepthRange") == 0) {
+        sDepthRangef = (HGA_GLDEPTHRANGEF)SDL_GL_GetProcAddress("glDepthRangef");
+        return sDepthRangef != NULL ? (void *)es_depth_range : NULL;
+    }
+    if (strcmp(name, "glDrawBuffer") == 0) {
+        return (void *)es_draw_buffer;
+    }
+    return (void *)SDL_GL_GetProcAddress(name);
+}
+#else
+#define gl_address(name) SDL_GL_GetProcAddress(name)
+#endif
+
 /* ---- loading ---- */
 
 static int has_extension(const char *name) {
@@ -591,7 +634,7 @@ static int has_extension(const char *name) {
 /* the driver's function of that name into the pointer; ok 0 if it has none (the pointer's name and
  * the string made where `name` is pasted: the gl* names are macros themselves - gl.h) */
 #define LOAD_INTO(ptr, type, str)                                      \
-    ptr = (type)SDL_GL_GetProcAddress(str);                            \
+    ptr = (type)gl_address(str);                                       \
     if (ptr == NULL) {                                                 \
         fprintf(stderr, "gl: missing %s\n", str);                      \
         ok = 0;                                                        \
@@ -639,6 +682,10 @@ int gl_load(int fallbacks) {
 
 int gl_low(void) {
     return sLow;
+}
+
+int gl_es(void) {
+    return sEs;
 }
 
 int gl_anisotropy(void) {
@@ -719,7 +766,7 @@ static int rewrite(const char *src, Rewritten *r) {
     const char *p = src, *nl;
     char *out;
 
-    r->src = out = malloc(n + 64);
+    r->src = out = malloc(n + 256);
     if (out == NULL) {
         return 0;
     }
@@ -727,7 +774,10 @@ static int rewrite(const char *src, Rewritten *r) {
     if (strncmp(p, "#version", 8) == 0 && nl != NULL) {
         p = nl + 1;
     }
-    out += sprintf(out, "#version 330 core\n");
+    out += sprintf(out, "%s", sEs ? "#version 320 es\n"
+                                    "precision highp float;\nprecision highp int;\nprecision highp sampler2D;\n"
+                                    "precision highp sampler2DArrayShadow;\nprecision highp samplerBuffer;\n"
+                                  : "#version 330 core\n");
     while (*p != 0) {
         int at, len, binding = 0;
         const char *name;

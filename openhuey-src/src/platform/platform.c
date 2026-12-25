@@ -2,6 +2,7 @@
 #include "platform.h"
 
 #include "gl.h"
+#include "touch.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -229,7 +230,13 @@ static SDL_GLContext make_context(int major, int minor, int debug) {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, major);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, minor);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, debug ? SDL_GL_CONTEXT_DEBUG_FLAG : 0);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, 
+#ifdef HGA_GLES
+                        SDL_GL_CONTEXT_PROFILE_ES
+#else
+                        SDL_GL_CONTEXT_PROFILE_CORE
+#endif
+                        );
     return SDL_GL_CreateContext(sWindow);
 }
 
@@ -248,6 +255,17 @@ int platform_open(const char *title, int w, int h, int hidden, int low) {
     if (want != NULL && strcmp(want, "3.3") == 0) {
         low = 1;
     }
+#ifdef HGA_GLES
+    low = 1;   /* (ES 3.2 goes the 3.3 way: gl.h) */
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+#ifdef __ANDROID__
+    flags |= SDL_WINDOW_FULLSCREEN;   /* (the system's bars away) */
+#endif
+    SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
+    SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
+    SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
+#endif
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         fprintf(stderr, "platform: SDL_Init: %s\n", SDL_GetError());
         return 0;
@@ -266,7 +284,11 @@ int platform_open(const char *title, int w, int h, int hidden, int low) {
             fprintf(stderr, "platform: no OpenGL 4.6 (%s): the OpenGL 3.3 way\n", SDL_GetError());
         }
         low = 1;
+#ifdef HGA_GLES
+        sContext = make_context(3, 2, debug);
+#else
         sContext = make_context(3, 3, debug);
+#endif
     }
     if (sContext == NULL) {
         char msg[512];
@@ -295,6 +317,7 @@ int platform_open(const char *title, int w, int h, int hidden, int low) {
     }
     fprintf(stderr, "platform: OpenGL %s (%s)%s\n", (const char *)glGetString(GL_VERSION), (const char *)glGetString(GL_RENDERER),
             low ? " - the 3.3 way" : "");
+    touch_open();
     return 1;
 }
 
@@ -355,6 +378,12 @@ void platform_poll(Input *in) {
                 in->pressed[pad_key((SDL_GamepadButton)e.gbutton.button)] = true;
             }
             break;
+        case SDL_EVENT_FINGER_DOWN:
+        case SDL_EVENT_FINGER_MOTION:
+        case SDL_EVENT_FINGER_UP:
+        case SDL_EVENT_FINGER_CANCELED:
+            touch_event(&e, in);
+            break;
         case SDL_EVENT_MOUSE_MOTION:
             in->mouse_dx += e.motion.xrel;
             in->mouse_dy += e.motion.yrel;
@@ -371,6 +400,7 @@ void platform_poll(Input *in) {
         int k;
 
         pad_poll(in);
+        touch_poll(in, sPadHeld);
         for (k = 0; k < SDL_SCANCODE_COUNT; k++) {
             sHeld[k] = (kb[k] && !is_action_key((SDL_Scancode)k)) || sPadHeld[k];
         }

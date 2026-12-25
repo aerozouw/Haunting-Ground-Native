@@ -149,7 +149,7 @@ static const char *kMeshVs =
     "centroid out vec4 v_col;\n"
     "centroid out vec3 v_normal;\n"
     "centroid out vec3 v_pos;\n"
-    "noperspective out float v_out;\n"
+    "out float v_out;\n"
     "void main() {\n"
     "    vec3 pos = a_pos, normal = a_normal;\n"
     "    vec4 col = a_col;\n"
@@ -185,7 +185,7 @@ static const char *kMeshFs =
     "centroid in vec3 v_normal;\n"
     "centroid in vec3 v_pos;\n"
     "centroid in vec3 v_ps2;\n"
-    "noperspective in float v_out;\n"
+    "in float v_out;\n"
     "layout(binding = 0) uniform sampler2D u_tex;\n"
     "layout(location = 1) uniform int u_use_tex;\n"
     "layout(location = 2) uniform int u_solid_tex;\n"
@@ -827,16 +827,16 @@ static const char *kShadeVs =
     "layout(location = 0) in vec3 a_pos;\n"
     "layout(location = 1) in vec2 a_ca;\n"   /* the GS's colour and alpha (0..1: 0xFF, 0x80) */
     "layout(location = 0) uniform mat4 u_vp;\n"
-    "noperspective out vec2 v_ca;\n"   /* (the GS shades along the screen) */
+    "out vec2 v_ca;\n"   /* (the GS shades along the screen: x w here, x 1/w there - GLSL ES has no noperspective) */
     "void main() {\n"
     "    gl_Position = u_vp * vec4(a_pos, 1.0);\n"
-    "    v_ca = a_ca;\n"
+    "    v_ca = a_ca * gl_Position.w;\n"
     "}\n";
 static const char *kShadeFs =
     "#version 460 core\n"
-    "noperspective in vec2 v_ca;\n"
+    "in vec2 v_ca;\n"
     "layout(location = 0) out vec4 o_color;\n"
-    "void main() { o_color = vec4(v_ca.x, 0.0, 0.0, v_ca.y); }\n";
+    "void main() { vec2 ca = v_ca * gl_FragCoord.w; o_color = vec4(ca.x, 0.0, 0.0, ca.y); }\n";
 
 int render_shade_begin(void) {
     if (!post_shade_begin()) {

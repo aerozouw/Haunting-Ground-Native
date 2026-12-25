@@ -4,6 +4,9 @@
  * stack checker (effects.c), the actor kernel (actors.c). */
 #include "forth_internal.h"
 
+#ifdef __BIONIC__
+#include <malloc.h>
+#endif
 #include <ctype.h>
 #include <limits.h>
 #include <math.h>
@@ -4243,6 +4246,11 @@ static void define_core(Forth *f) {
 }
 
 Forth *forth_new(size_t dict_bytes) {
+#ifdef __BIONIC__
+    /* (Android marks the top byte of its heap's addresses (0xB4...): as a cell they are negative, which
+     * addr() takes for a number that is no address. Plain addresses asked for, from here on) */
+    mallopt(M_BIONIC_SET_HEAP_TAGGING_LEVEL, M_HEAP_TAGGING_LEVEL_NONE);
+#endif
     Forth *f = calloc(1, sizeof(Forth));
 
     if (f == NULL) {

@@ -215,6 +215,8 @@ GL_DSA_FUNCTIONS(GL_DECLARE)
 int gl_load(int fallbacks);
 /* 1 on the 3.3 path (gl.c's fallbacks, GLSL 3.30) */
 int gl_low(void);
+/* 1 on OpenGL ES 3.2 (Android; HGA_GLES): the 3.3 path, its shaders GLSL ES 3.20 */
+int gl_es(void);
 /* the driver's errors and warnings (GL debug output) printed to stderr, where it has it */
 void gl_debug_output(void);
 /* a program from vertex and fragment shader sources (errors printed); 0 on failure. The sources

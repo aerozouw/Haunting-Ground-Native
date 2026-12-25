@@ -9,6 +9,7 @@
  *     --mods folder     the folder of mods (instead of mods/ beside the library)
  *     --gl33            OpenGL 3.3's way even where 4.6 is there (the low-power path - gl.h; also
  *                       $OPENHUEY_GL=3.3)
+ *     --no-title        in a window too, no title: a new game at once (the Android app's self test)
  *     --title           the title even without a window (its tests; else, hidden, a new game at once)
  *     --update          a release updated to the newest build (platform/update.c), then out
  *     --test file.fs    the test file run, headless; its exit status the test's. A quick run: the file
@@ -40,6 +41,7 @@
 #include "platform/update.h"
 #include "platform/sound.h"
 #include "platform/platform.h"
+#include "platform/touch.h"
 #include "platform/movie.h"
 #include "render/render.h"
 #include "render/post.h"
@@ -71,6 +73,7 @@ typedef struct Options {
     const char *data;
     const char *import; /* --import DISC: the disc imported into the library, then out */
     int update;         /* --update: updated to the newest release, then out */
+    int no_title;       /* --no-title */
     int title;          /* --title: the title, hidden too (tests) */
     const char *test;   /* --test FILE: run it after the scripts, headless, and exit with its status */
     int full;           /* --full (or $OPENHUEY_FULL_TESTS): the test file all through, not to its full-suite */
@@ -89,6 +92,8 @@ static int parse_options(int argc, char **argv, Options *o) {
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--hidden") == 0) {
             o->hidden = 1;
+        } else if (strcmp(argv[i], "--no-title") == 0) {
+            o->no_title = 1;
         } else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
             o->frames = atol(argv[++i]);
         } else if (strcmp(argv[i], "--eval") == 0 && i + 1 < argc && o->nevals < MAX_EVALS) {
@@ -111,7 +116,7 @@ static int parse_options(int argc, char **argv, Options *o) {
             o->test = argv[++i];
             o->hidden = 1;
         } else if (argv[i][0] == '-') {
-            fprintf(stderr, "usage: openhuey [--hidden] [--frames N] [--eval code] [--test file.fs [--full]] [--mod folder|zip] [--mods folder] [--import disc.iso] [--update] [--title] [--gl33] [disc.iso | data folder]\n");
+            fprintf(stderr, "usage: openhuey [--hidden] [--frames N] [--eval code] [--test file.fs [--full]] [--mod folder|zip] [--mods folder] [--import disc.iso] [--update] [--title] [--no-title] [--gl33] [disc.iso | data folder]\n");
             return 0;
         } else {
             o->data = argv[i];
@@ -783,6 +788,7 @@ the_2d:
         e->screenshot[0] = 0;
     }
     console_draw(&e->console, e->width, e->height);
+    touch_draw(e->width, e->height);
     render_end();
     platform_swap();
 }
@@ -901,7 +907,7 @@ int main(int argc, char **argv) {
     e->testing = opt.test != NULL;
     movie_game_clock(opt.test != NULL || opt.frames > 0);   /* (headless runs: the same frames each run) */
     sFullTests = opt.full;
-    start_scripts(e, opt.hidden && !opt.title);
+    start_scripts(e, (opt.hidden || opt.no_title) && !opt.title);
     for (i = 0; i < opt.nevals; i++) {
         forth_eval(e->forth, opt.evals[i], strlen(opt.evals[i]), "--eval");
     }
@@ -979,7 +985,7 @@ int main(int argc, char **argv) {
             lag = 0;   /* far behind (a stall): don't try to catch up */
         }
         if (bind_engine_reset_wanted()) {   /* (between frames: no handler running) */
-            soft_reset(e, opt.hidden && !opt.title);
+            soft_reset(e, (opt.hidden || opt.no_title) && !opt.title);
             continue;
         }
 

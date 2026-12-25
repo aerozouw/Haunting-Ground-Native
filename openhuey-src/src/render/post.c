@@ -623,7 +623,9 @@ void post_begin(int w, int h, int msaa, Vec3 clear) {
     glClearNamedFramebufferfv(target, GL_COLOR, 1, kNoMask);
     glClearNamedFramebufferfi(target, GL_DEPTH_STENCIL, 0, depth, 0);
     if (T.ms_fbo != 0) {
-        glEnable(GL_MULTISAMPLE);
+        if (!gl_es()) {   /* (ES: always on) */
+            glEnable(GL_MULTISAMPLE);
+        }
     }
 }
 
@@ -666,7 +668,7 @@ static void trail(int x, int y, int w, int h) {
             glDeleteTextures(1, &sTrailTex);
         }
         glCreateTextures(GL_TEXTURE_2D, 1, &sTrailTex);
-        glTextureStorage2D(sTrailTex, 1, GL_RGBA8, w, h);
+        glTextureStorage2D(sTrailTex, 1, gl_es() ? GL_RGB8 : GL_RGBA8, w, h);   /* (ES: no copy from a window without alpha to RGBA) */
         sTrailW = w;
         sTrailH = h;
         sTrailValid = 0;
@@ -701,7 +703,7 @@ static void panic_pass(int mode, int x, int y, int w, int h) {
             glDeleteTextures(1, &sPanicTex);
         }
         glCreateTextures(GL_TEXTURE_2D, 1, &sPanicTex);
-        glTextureStorage2D(sPanicTex, 1, GL_RGBA8, w, h);
+        glTextureStorage2D(sPanicTex, 1, gl_es() ? GL_RGB8 : GL_RGBA8, w, h);
         sPanicW = w;
         sPanicH = h;
     }
