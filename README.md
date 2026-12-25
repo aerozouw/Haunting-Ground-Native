@@ -6,10 +6,14 @@ rewrite of Haunting Ground (PS2, 2005). It is native code: no PS2 emulator insid
 **No game data is included.** You need a disc image (`.iso`) made from your own disc, USA or
 European. The app reads it on your phone. Please don't ask for one here.
 
+> [!WARNING]
+> **Download this app only from this GitHub page.** Do not download it from piracy websites. Their
+> copies may have viruses hidden inside.
+
 ## Install
 
 1. Copy your own `.iso` to the phone, for example into Download.
-2. Install [`apk/Haunting Ground.apk`](apk/) (version 0.11).
+2. Install [`apk/Haunting Ground.apk`](apk/) (version 0.12).
 3. Open the app, tap **Allow** so it can read your files, then **Start**.
 
 It needs Android 9 or newer, a 64-bit ARM phone and OpenGL ES 3.2.
@@ -21,7 +25,7 @@ This is a personal experiment, not a finished product.
 | GPU | State |
 |---|---|
 | Mali-G720 (Poco X8 Pro) | Version 0.10 was played on this phone at about 60 fps. |
-| Adreno (Snapdragon) | Prepared in 0.11, **not tested on a real phone yet**. |
+| Adreno (Snapdragon) | Prepared since 0.11, **not tested on a real phone yet**. |
 
 What this port adds to OpenHuey:
 
@@ -64,6 +68,8 @@ and some of OpenHuey's documents in `openhuey-src/` refer to it.
 GPL-3.0 ([LICENSE](LICENSE)), as OpenHuey and ClankForth. The APK also has SDL 3 (zlib licence),
 FFmpeg's MPEG-2 decoder (LGPL 2.1 or later, built by `build-ffmpeg.sh` from FFmpeg 7.1.1 without
 changes) and a shader from Snapdragon Game Super Resolution (BSD-3-Clause).
+
+The GitHub mark in the app only links to this page; it belongs to GitHub.
 
 Haunting Ground is a game by Capcom. This project is not connected with Capcom or Sony.
 

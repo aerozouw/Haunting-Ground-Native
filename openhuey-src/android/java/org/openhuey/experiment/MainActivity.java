@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.app.Dialog;
+import android.content.ActivityNotFoundException;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -54,12 +55,14 @@ import java.util.Locale;
  * image, never in the app) with the start and the disc's choice low on the left. */
 public class MainActivity extends Activity {
     private static final int GOLD = 0xffd9b878, IVORY = 0xfff1e8d8, INK = 0xff120d0c;
+    private static final String HOME = "github.com/aerozouw/Haunting-Ground-Native";   /* the only place the app is given out */
 
     private ImageView banner, logo;
     private TextView name, start, pick, note;
     private File iso;
     private int rounds;     /* (a search for each showing: an older one's answer dropped) */
     private String artOf;   /* the image whose picture is up */
+    private View warning;   /* (over the page as the app opens; null once gone) */
     private Bitmap icon;    /* the title's logo as an icon, once that image is read */
 
     @Override protected void onCreate(Bundle b) {
@@ -107,6 +110,17 @@ public class MainActivity extends Activity {
         more.setOnClickListener(v -> settingsPage());
         page.addView(more, corner(Gravity.BOTTOM | Gravity.RIGHT, 28, 22));
 
+        ImageView github = new ImageView(this);
+        github.setImageResource(getResources().getIdentifier("github", "drawable", getPackageName()));
+        github.setPadding(dp(11), dp(11), dp(11), dp(11));
+        github.setContentDescription("This app on GitHub");
+        github.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40ffffff), oval(0x66100c0c), oval(Color.WHITE)));
+        github.setOnClickListener(v -> openHome());
+        FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(dp(52), dp(52), Gravity.TOP | Gravity.RIGHT);
+        at.rightMargin = dp(36);
+        at.topMargin = dp(20);
+        page.addView(github, at);
+
         pick.setOnClickListener(v -> {
             if (allFiles()) {
                 browse(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS));
@@ -114,7 +128,57 @@ public class MainActivity extends Activity {
                 askAllFiles();
             }
         });
+        if (b == null) {   /* (opened, not made anew by the phone) */
+            page.addView(warning = warning(), fill());
+        }
         setContentView(page);
+    }
+
+    /** Where the app may be had, said before the page: faded in, read, faded out; a tap ends it. */
+    private View warning() {
+        LinearLayout over = new LinearLayout(this);
+        over.setOrientation(LinearLayout.VERTICAL);
+        over.setGravity(Gravity.CENTER);
+        over.setBackgroundColor(Color.BLACK);
+        over.setPadding(dp(48), dp(16), dp(48), dp(16));
+        TextView head = words("Download only from my GitHub", 24, GOLD);
+        head.setTypeface(Typeface.create(Typeface.SERIF, Typeface.NORMAL));
+        TextView why = words("Do not download this app from piracy websites. Their copies may have viruses hidden inside.", 17, IVORY);
+        TextView where = words(HOME, 15, 0xffcfc3b2);
+        LinearLayout said = new LinearLayout(this);
+        said.setOrientation(LinearLayout.VERTICAL);
+        for (TextView v : new TextView[] {head, why, where}) {
+            v.setGravity(Gravity.CENTER);
+            said.addView(v, new LinearLayout.LayoutParams(-1, -2));
+            ((LinearLayout.LayoutParams) v.getLayoutParams()).bottomMargin = dp(14);
+        }
+        over.addView(said, new LinearLayout.LayoutParams(-1, -2));
+        said.setAlpha(0.0f);
+        said.animate().alpha(1.0f).setStartDelay(200).setDuration(800);
+        over.setOnClickListener(v -> endWarning());
+        over.postDelayed(this::endWarning, 6000);
+        return over;
+    }
+
+    private void endWarning() {
+        final View over = warning;
+        if (over == null) {
+            return;
+        }
+        warning = null;
+        over.setClickable(false);
+        over.animate().alpha(0.0f).setDuration(800).withEndAction(() -> {
+            ((FrameLayout) over.getParent()).removeView(over);
+            offerIcon();
+        });
+    }
+
+    private void openHome() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://" + HOME)));
+        } catch (ActivityNotFoundException e) {
+            told("No browser found. The address: " + HOME);
+        }
     }
 
     @Override protected void onResume() {
@@ -175,6 +239,13 @@ public class MainActivity extends Activity {
         if (edge != 0) {
             d.setStroke(dp(1), edge);
         }
+        return d;
+    }
+
+    private static GradientDrawable oval(int colour) {
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(colour);
         return d;
     }
 
@@ -314,10 +385,7 @@ public class MainActivity extends Activity {
                     logo.animate().alpha(1.0f).setDuration(900);
                     icon = logoIcon;
                     setTaskDescription(new ActivityManager.TaskDescription("Haunting Ground", icon));
-                    if (!settings().getBoolean("icon-asked", false) && !pinned()) {   /* (once: later from the settings) */
-                        settings().edit().putBoolean("icon-asked", true).apply();
-                        pinIcon();
-                    }
+                    offerIcon();
                 }
             });
         }).start();
@@ -343,6 +411,14 @@ public class MainActivity extends Activity {
             }
         }
         return false;
+    }
+
+    /** Once, with the page in view and the logo read: later from the settings. */
+    private void offerIcon() {
+        if (icon != null && warning == null && !isDestroyed() && !settings().getBoolean("icon-asked", false) && !pinned()) {
+            settings().edit().putBoolean("icon-asked", true).apply();
+            pinIcon();
+        }
     }
 
     /** The phone asked to put it there (it asks the player); false if it can't. */
