@@ -13,7 +13,8 @@ European. The app reads it on your phone. Please don't ask for one here.
 ## Install
 
 1. Copy your own `.iso` to the phone, for example into Download.
-2. Install [`apk/Haunting Ground.apk`](apk/) (version 0.12).
+2. Download the APK from the [latest release](https://github.com/aerozouw/Haunting-Ground-Native/releases/latest)
+   and install it.
 3. Open the app, tap **Allow** so it can read your files, then **Start**.
 
 It needs Android 9 or newer, a 64-bit ARM phone and OpenGL ES 3.2.
