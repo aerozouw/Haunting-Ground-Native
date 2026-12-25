@@ -2,8 +2,8 @@ package org.openhuey.experiment;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.ClipData;
-import android.content.ClipboardManager;
+import android.app.Dialog;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
@@ -18,30 +18,31 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.storage.StorageManager;
 import android.os.storage.StorageVolume;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
-import android.widget.AdapterView;
-import android.widget.ArrayAdapter;
-import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
-import java.io.RandomAccessFile;
-import java.nio.charset.StandardCharsets;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
@@ -82,8 +83,8 @@ public class MainActivity extends Activity {
         low.setOrientation(LinearLayout.VERTICAL);
         LinearLayout row = new LinearLayout(this);
         row.setBaselineAligned(false);
-        start = button("Mulai", true);
-        pick = button("Pilih ISO", false);
+        start = button("Start", true);
+        pick = button("Choose ISO", false);
         row.addView(start, new LinearLayout.LayoutParams(dp(176), dp(54)));
         row.addView(pick, new LinearLayout.LayoutParams(dp(136), dp(54)));
         ((LinearLayout.LayoutParams) pick.getLayoutParams()).leftMargin = dp(12);
@@ -95,7 +96,7 @@ public class MainActivity extends Activity {
         low.addView(note, new LinearLayout.LayoutParams(dp(380), dp(48)));
         page.addView(low, corner(Gravity.BOTTOM | Gravity.LEFT, 44, 14));
 
-        TextView more = words("Pengaturan", 15, 0xffd8cdbd);
+        TextView more = words("Settings", 15, 0xffd8cdbd);
         more.setPadding(dp(16), dp(14), dp(16), dp(14));
         more.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40ffffff), null, rounded(Color.WHITE, 0)));
         more.setOnClickListener(v -> settingsPage());
@@ -121,12 +122,18 @@ public class MainActivity extends Activity {
         if (!on) {
             return;
         }
+        fullScreen(getWindow());
+    }
+
+    private static void fullScreen(Window w) {
         if (Build.VERSION.SDK_INT >= 30) {
-            WindowInsetsController c = getWindow().getInsetsController();
-            c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-            c.hide(WindowInsets.Type.systemBars());
+            WindowInsetsController c = w.getInsetsController();
+            if (c != null) {
+                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                c.hide(WindowInsets.Type.systemBars());
+            }
         } else {
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            w.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         }
     }
 
@@ -207,7 +214,7 @@ public class MainActivity extends Activity {
             Arrays.sort(files, (a, b) -> a.isDirectory() != b.isDirectory() ? (a.isDirectory() ? -1 : 1)
                     : a.getName().compareToIgnoreCase(b.getName()));
             in.add(isStorage(dir) ? null : dir.getParentFile());
-            names.add("[Kembali ke folder atas]");
+            names.add("[Up one folder]");
             for (File f : files) {
                 if (f.isDirectory() && !f.getName().startsWith(".")) {
                     in.add(f);
@@ -219,7 +226,7 @@ public class MainActivity extends Activity {
             }
         }
         new AlertDialog.Builder(this)
-                .setTitle(dir == null ? "Penyimpanan" : dir.getPath())
+                .setTitle(dir == null ? "Storage" : dir.getPath())
                 .setItems(names.toArray(new String[0]), (d, i) -> {
                     File f = in.get(i);
                     if (f == null || f.isDirectory()) {
@@ -229,13 +236,13 @@ public class MainActivity extends Activity {
                         show();
                     } else {
                         new AlertDialog.Builder(this)
-                                .setMessage(f.getName() + " bukan ISO Haunting Ground (Amerika atau Eropa), "
-                                        + "atau salinannya belum selesai.")
-                                .setPositiveButton("Pilih yang lain", (e, j) -> browse(dir))
+                                .setMessage(f.getName() + " isn't a Haunting Ground ISO (US or European), "
+                                        + "or its copy isn't finished.")
+                                .setPositiveButton("Choose another", (e, j) -> browse(dir))
                                 .show();
                     }
                 })
-                .setNegativeButton("Batal", null)
+                .setNegativeButton("Cancel", null)
                 .show();
     }
 
@@ -261,9 +268,9 @@ public class MainActivity extends Activity {
         final int round = ++rounds;
         final String chosen = settings().getString("iso", null);
         final boolean may = allFiles();
-        ready(null, may ? "Mencari ISO Haunting Ground di HP..." : "Izinkan dulu aplikasi ini membaca file di HP.");
+        ready(null, may ? "Looking for the Haunting Ground ISO..." : "Allow this app to read the files on your phone first.");
         if (!may) {
-            start.setText("Izinkan");
+            start.setText("Allow");
             start.setAlpha(1.0f);
             start.setOnClickListener(v -> askAllFiles());
         }
@@ -287,7 +294,7 @@ public class MainActivity extends Activity {
                     ready(found, found.getName());
                     settings().edit().putString("iso", found.getPath()).apply();
                 } else if (may) {
-                    ready(null, "ISO Haunting Ground belum ditemukan. Salin ke HP, lalu ketuk Pilih ISO.");
+                    ready(null, "No Haunting Ground ISO found. Copy it to your phone, then tap Choose ISO.");
                 }
                 if (art != null) {
                     artOf = found.getPath();
@@ -306,103 +313,213 @@ public class MainActivity extends Activity {
 
     private void ready(File iso, String what) {
         this.iso = iso;
-        start.setText("Mulai");
+        start.setText("Start");
         start.setAlpha(iso != null ? 1.0f : 0.45f);
         start.setOnClickListener(iso != null ? v -> play(iso.getAbsolutePath()) : null);
         note.setText(what);
     }
 
-    /** The rest: how smooth, the self test, the last log. */
-    private void settingsPage() {
-        LinearLayout list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(dp(24), dp(12), dp(24), dp(12));
-        CheckBox smooth = new CheckBox(this);
-        smooth.setText("60 fps (matikan kalau HP terlalu panas)");
-        smooth.setTextSize(16);
-        smooth.setChecked(smooth());
-        smooth.setOnCheckedChangeListener((v, on) -> settings().edit().putBoolean("smooth", on).apply());
-        list.addView(smooth);
-        graphics(list);
-        Button tour = new Button(this);
-        tour.setText("Cek semua cutscene (beberapa menit)");
-        tour.setEnabled(iso != null);
-        tour.setOnClickListener(v -> play("--eval", "game:scene-tour", iso.getAbsolutePath()));
-        list.addView(tour);
-        TextView tourNote = new TextView(this);
-        tourNote.setText("Semua shot cutscene digambar satu per satu tanpa suara. Yang ruangannya hilang dicatat di log. "
-                + "Tunggu sampai tulisan SELESAI, tutup game, lalu buka lagi Pengaturan dan ketuk Salin log.");
-        tourNote.setTextSize(13);
-        list.addView(tourNote);
-        TextView log = new TextView(this);
-        log.setText(log(3000));
-        log.setTextSize(11);
-        log.setTextIsSelectable(true);
-        log.setPadding(0, dp(12), 0, 0);
-        list.addView(log);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(list);
-        new AlertDialog.Builder(this)
-                .setTitle("Pengaturan (OpenHuey Android, eksperimen)")
-                .setView(scroll)
-                .setPositiveButton("Tutup", null)
-                .setNeutralButton("Tes mesin", (d, i) ->
-                        play("--no-title", "--mod", "selftest/mod", "--eval", SELF_TEST, "selftest/data"))
-                .setNegativeButton("Salin log", (d, i) -> {
-                    ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
-                            .setPrimaryClip(ClipData.newPlainText("openhuey.log", log(100000)));
-                    Toast.makeText(this, "Log disalin", Toast.LENGTH_SHORT).show();
-                })
-                .show();
-    }
-
-    /* ---- the picture: the game's own settings file (scripts/graphics.fs writes and reads the same) ---- */
+    /* ---- the settings: a page of its own over the start, a row for each, its choices in a line ---- */
 
     private static final float[] SCALES = {0.5f, 0.67f, 0.75f, 0.85f, 1.0f}, TEXTURES = {1, 2, 4, 8, 16}, SHARP = {0, 0.35f, 0.65f, 1.0f};
     private static final float SSAA = 1.5f;
 
+    private void settingsPage() {
+        final Dialog d = new Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen);
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] {0xff2b1a18, 0xff140d10, 0xff07070a}));
+
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(dp(44), dp(14), dp(44), dp(6));
+        TextView title = words("Settings", 26, IVORY);
+        title.setTypeface(Typeface.create(Typeface.SERIF, Typeface.NORMAL));
+        top.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView done = button("Done", true);
+        done.setTextSize(17);
+        done.setOnClickListener(v -> d.dismiss());
+        top.addView(done, new LinearLayout.LayoutParams(dp(112), dp(44)));
+        page.addView(top);
+
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(dp(44), 0, dp(44), dp(20));
+        graphics(list);
+        section(list, "Log");
+        LinearLayout row = row(list, "Latest log", "What the game wrote the last time it ran");
+        TextView save = button("Save to Download", false);
+        save.setTextSize(15);
+        save.setOnClickListener(v -> saveLog());
+        row.addView(save, new LinearLayout.LayoutParams(dp(176), dp(44)));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(list);
+        page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        d.setContentView(page);
+        d.show();
+        fullScreen(d.getWindow());
+    }
+
+    /** The picture: the game's own settings file (scripts/graphics.fs writes and reads the same). */
     private void graphics(LinearLayout list) {
         final Graphics g = new Graphics(new File(getExternalFilesDir(null), "user/graphics.fs"));
-        TextView head = new TextView(this);
-        head.setText("Grafis");
-        head.setTextSize(18);
-        head.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
-        head.setPadding(0, dp(12), 0, dp(2));
-        list.addView(head);
-        final Spinner[] size = new Spinner[1], edges = new Spinner[1];
-        size[0] = choice(list, "Resolusi gambar", new String[] {"50%", "67%", "75%", "85%", "100%"}, nearest(SCALES, Math.min(1.0f, g.get("scale", 1.0f))), i -> {
-            boolean ssaa = edges[0].getSelectedItemPosition() == 2;   /* (the picture larger than the screen: one or the other) */
-            if (ssaa && i == SCALES.length - 1) {
-                return;   /* (put there by SSAA's choice) */
-            }
+        section(list, "Graphics");
+        choice(list, "Frame rate", "30 fps keeps the phone cooler", new String[] {"30 fps", "60 fps"}, smooth() ? 1 : 0,
+                i -> settings().edit().putBoolean("smooth", i == 1).apply());
+        /* (SSAA draws the picture larger than the screen: one or the other) */
+        final Choice[] size = new Choice[1], edges = new Choice[1];
+        size[0] = choice(list, "Resolution", "Lower is faster", new String[] {"50%", "67%", "75%", "85%", "100%"},
+                nearest(SCALES, Math.min(1.0f, g.get("scale", 1.0f))), i -> {
             g.set("scale", SCALES[i]);
-            if (ssaa) {
-                edges[0].setSelection(0);
+            if (edges[0].now == 2) {
+                edges[0].show(0);
             }
         });
-        edges[0] = choice(list, "Penghalus tepi", new String[] {"Mati", "FXAA (ringan)", "SSAA 1,5x (berat)"},
+        edges[0] = choice(list, "Anti-aliasing", "SSAA is heavy", new String[] {"Off", "FXAA", "SSAA 1.5x"},
                 g.get("scale", 1.0f) > 1.0f ? 2 : g.get("fxaa", 0) != 0 ? 1 : 0, i -> {
             g.set("fxaa", i == 1);
-            g.set("scale", i == 2 ? SSAA : SCALES[size[0].getSelectedItemPosition()]);
+            g.set("scale", i == 2 ? SSAA : SCALES[size[0].now]);
             if (i == 2) {
-                size[0].setSelection(SCALES.length - 1);
+                size[0].show(SCALES.length - 1);
             }
         });
-        choice(list, "Anisotropic filtering", new String[] {"Mati", "2x", "4x", "8x", "16x"}, nearest(TEXTURES, g.get("anisotropy", 4)),
-                i -> g.set("anisotropy", TEXTURES[i]));
-        choice(list, "Penajaman", new String[] {"Mati", "Ringan", "Sedang", "Kuat"}, nearest(SHARP, g.get("sharpen", 0)), i -> g.set("sharpen", SHARP[i]));
-        CheckBox textures = new CheckBox(this);
-        textures.setText("Tekstur dan foto tajam");
-        textures.setTextSize(16);
-        textures.setChecked(g.get("sharp-textures", 1) != 0);
-        textures.setOnCheckedChangeListener((v, on) -> g.set("sharp-textures", on));
-        list.addView(textures);
-        TextView about = new TextView(this);
-        about.setText("Di bawah 100%, Penajaman sekaligus memperbesar gambar ke ukuran layar (Snapdragon GSR). "
-                + "Kalau fps turun, coba 75% dengan Penajaman Sedang. Berlaku saat game dibuka lagi.");
-        about.setTextSize(13);
-        about.setPadding(0, 0, 0, dp(12));
-        list.addView(about);
+        choice(list, "Anisotropic filtering", "Clearer floors and walls at an angle", new String[] {"Off", "2x", "4x", "8x", "16x"},
+                nearest(TEXTURES, g.get("anisotropy", 4)), i -> g.set("anisotropy", TEXTURES[i]));
+        choice(list, "Sharpening", "Also upscales when the resolution is under 100%", new String[] {"Off", "Low", "Medium", "High"},
+                nearest(SHARP, g.get("sharpen", 0)), i -> g.set("sharpen", SHARP[i]));
+        choice(list, "Sharp textures", "Crisper textures and photos", new String[] {"Off", "On"},
+                g.get("sharp-textures", 1) != 0 ? 1 : 0, i -> g.set("sharp-textures", i == 1));
+    }
+
+    private void section(LinearLayout list, String what) {
+        TextView t = words(what, 14, GOLD);
+        t.setLetterSpacing(0.06f);
+        t.setPadding(0, dp(16), 0, dp(4));
+        list.addView(t);
+        View line = new View(this);
+        line.setBackgroundColor(0x40d9b878);
+        list.addView(line, new LinearLayout.LayoutParams(-1, dp(1)));
+    }
+
+    private LinearLayout row(LinearLayout list, String what, String about) {
+        LinearLayout row = new LinearLayout(this), said = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(6), 0, dp(6));
+        said.setOrientation(LinearLayout.VERTICAL);
+        said.addView(words(what, 17, IVORY));
+        said.addView(words(about, 13, 0xffb3a797));
+        row.addView(said, new LinearLayout.LayoutParams(0, -2, 1));
+        list.addView(row);
+        return row;
+    }
+
+    private interface Chosen { void at(int i); }
+
+    /** A row's choices in a line, the one in use lit. */
+    private final class Choice {
+        private final TextView[] all;
+        int now;
+
+        Choice(LinearLayout row, String[] names, int first, Chosen then) {
+            all = new TextView[names.length];
+            for (int i = 0; i < names.length; i++) {
+                final int at = i;
+                all[i] = new TextView(MainActivity.this);
+                all[i].setText(names[i]);
+                all[i].setTextSize(15);
+                all[i].setGravity(Gravity.CENTER);
+                all[i].setMinWidth(dp(60));
+                all[i].setPadding(dp(12), 0, dp(12), 0);
+                all[i].setOnClickListener(v -> {
+                    if (at != now) {
+                        show(at);
+                        then.at(at);
+                    }
+                });
+                row.addView(all[i], new LinearLayout.LayoutParams(-2, dp(44)));
+                ((LinearLayout.LayoutParams) all[i].getLayoutParams()).leftMargin = dp(6);
+            }
+            show(first);
+        }
+
+        void show(int which) {
+            now = which;
+            for (int i = 0; i < all.length; i++) {
+                all[i].setSelected(i == which);
+                all[i].setTextColor(i == which ? INK : IVORY);
+                all[i].setBackground(new RippleDrawable(ColorStateList.valueOf(0x50ffffff),
+                        i == which ? rounded(GOLD, 0) : rounded(0x60100c0c, 0x60d9b878), null));
+            }
+        }
+    }
+
+    private Choice choice(LinearLayout list, String what, String about, String[] names, int now, Chosen then) {
+        return new Choice(row(list, what, about), names, now, then);
+    }
+
+    /* ---- the log of the last run, copied into the phone's Download folder ---- */
+
+    private void saveLog() {
+        final File from = new File(getExternalFilesDir(null), "openhuey.log");
+        if (from.length() == 0) {
+            told("No log yet. Play the game once first.");
+            return;
+        }
+        final String name = "haunting-ground-log-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date()) + ".txt";
+        new Thread(() -> {
+            String said;
+            try {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    ContentValues v = new ContentValues();
+                    v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                    v.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+                    v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                    v.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                    Uri at = getContentResolver().insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), v);
+                    if (at == null) {
+                        throw new IOException("no place given for it");
+                    }
+                    try {
+                        try (OutputStream out = getContentResolver().openOutputStream(at)) {
+                            copy(from, out);
+                        }
+                        v.clear();
+                        v.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                        getContentResolver().update(at, v, null, null);
+                    } catch (IOException | RuntimeException e) {
+                        getContentResolver().delete(at, null, null);   /* (the empty one just made) */
+                        throw e;
+                    }
+                } else {
+                    try (OutputStream out = new FileOutputStream(new File(
+                            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), name))) {
+                        copy(from, out);
+                    }
+                }
+                said = "Saved to Download/" + name;
+            } catch (IOException | RuntimeException e) {
+                android.util.Log.w("openhuey", "log not saved", e);
+                said = "Couldn't save the log: " + e.getMessage();
+            }
+            final String what = said;
+            runOnUiThread(() -> told(what));
+        }).start();
+    }
+
+    private static void copy(File from, OutputStream to) throws IOException {
+        if (to == null) {
+            throw new IOException("it can't be written");
+        }
+        try (FileInputStream in = new FileInputStream(from)) {
+            byte[] b = new byte[1 << 16];
+            for (int n; (n = in.read(b)) > 0; ) {
+                to.write(b, 0, n);
+            }
+        }
+    }
+
+    private void told(String what) {
+        Toast.makeText(getApplicationContext(), what, Toast.LENGTH_LONG).show();
     }
 
     private static int nearest(float[] of, float x) {
@@ -411,35 +528,6 @@ public class MainActivity extends Activity {
             best = Math.abs(of[i] - x) < Math.abs(of[best] - x) ? i : best;
         }
         return best;
-    }
-
-    private interface Chosen { void at(int i); }
-
-    private Spinner choice(LinearLayout list, String what, String[] names, int now, Chosen then) {
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView t = new TextView(this);
-        t.setText(what);
-        t.setTextSize(16);
-        row.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
-        Spinner s = new Spinner(this);
-        ArrayAdapter<String> a = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, names);
-        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        s.setAdapter(a);
-        s.setSelection(now, false);
-        s.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            private int last = now;
-            @Override public void onItemSelected(AdapterView<?> p, View v, int i, long id) {
-                if (i != last) {   /* (told of the first one too: nothing chosen yet) */
-                    last = i;
-                    then.at(i);
-                }
-            }
-            @Override public void onNothingSelected(AdapterView<?> p) { }
-        });
-        row.addView(s, new LinearLayout.LayoutParams(dp(200), dp(48)));
-        list.addView(row);
-        return s;
     }
 
     private SharedPreferences settings() {
@@ -476,27 +564,4 @@ public class MainActivity extends Activity {
             }
         }
     }
-
-    private String log(int most) {
-        try (RandomAccessFile f = new RandomAccessFile(new File(getExternalFilesDir(null), "openhuey.log"), "r")) {
-            byte[] b = new byte[(int) Math.min(most, f.length())];
-            f.seek(f.length() - b.length);
-            f.readFully(b);
-            return new String(b, StandardCharsets.UTF_8);
-        } catch (Exception e) {
-            return "(belum ada log)";
-        }
-    }
-
-    /** Two cubes drawn by the game's own renderer, and how many game ticks a second it keeps. */
-    private static final String SELF_TEST =
-            "USING: engine graphics vectors ; "
-            + "variable pp  s\" PROPS/item.gltf\" prop-load pp ! "
-            + "variable qq  s\" PROPS/item.gltf\" prop-load qq ! "
-            + "variable nn "
-            + "pp @ -1 0e 0e 0e prop-place  pp @ 40e prop-scale "
-            + "qq @ -1 0e -130e 0e prop-place  qq @ 0e 0.5e 0e prop-turn  qq @ 90e prop-scale "
-            + "0.1e 0.15e 0.3e clear-color  look-low-power "
-            + ": self-test  1 nn +!  0e 60e 260e cam-at  pp @ 0.3e nn @ s>f 0.03e f* 0.1e prop-turn ; "
-            + "' self-test on-tick";
 }

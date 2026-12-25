@@ -1001,7 +1001,7 @@ static void p_check_tally(Forth *f, Word *w) {
     } else {
         sTour.nothing += sCheck.state != CHECK_SEEN;
     }
-    snprintf(gEngine.hud, sizeof(gEngine.hud), "Cek cutscene: ruang %03X %.*s shot %d - %d dicek, %d hilang, %d pulih", (unsigned)gEngine.room.id, n, name,
+    snprintf(gEngine.hud, sizeof(gEngine.hud), "Checking cutscenes: room %03X %.*s shot %d - %d checked, %d lost, %d mended", (unsigned)gEngine.room.id, n, name,
              shot, sTour.views, sTour.lost, sTour.mended);
 }
 
@@ -1045,7 +1045,7 @@ static void p_check_total(Forth *f, Word *w) {
         fclose(fp);
     }
     sCheck.way = best;
-    snprintf(gEngine.hud, sizeof(gEngine.hud), "SELESAI: %d dicek, %d hilang, %d pulih. Tutup game, lalu Salin log.", sTour.views, sTour.lost, sTour.mended);
+    snprintf(gEngine.hud, sizeof(gEngine.hud), "DONE: %d checked, %d lost, %d mended. Close the game, then save the log.", sTour.views, sTour.lost, sTour.mended);
 }
 
 static void draw(Engine *e) {

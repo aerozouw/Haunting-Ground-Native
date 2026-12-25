@@ -8,7 +8,7 @@
 \ was. This actor writes the progress, then asks the others (`write-save`) for their own lines -
 \ Fiona's, Hewie's - and closes it. So a save can be read, sent along, or edited by hand.
 IN: saves
-USING: engine game-state actors messages keys facts flag-names story.base ;
+USING: engine game-state actors messages keys facts flag-names room-names story.base ;
 
 \ ---- the files ----
 create path-buf 256 allot   variable path-len
@@ -27,7 +27,7 @@ create path-buf 256 allot   variable path-len
     path-buf path-len @ ;
 : index-path ( -- addr len )  s" hga-saves.fs" in-user-dir ;
 \ ---- the checkpoint (OpenHuey's own): a save kept by itself, in a slot past the listed ones - as a room
-\ is entered, and each minute there, once nothing is after her and she is free. A game over goes on
+\ is entered, and each minute there, once nobody is upon her and she is free. A game over goes on
 \ from it or from the save made or loaded since, whichever is the later (the original goes back to
 \ the title) ----
 #slots constant checkpoint
@@ -177,6 +177,7 @@ state: saves-state
   cell field sender-asked   \ who asked for the save (told `game-saved` once it is written; -1 none)
   cell field check-t        \ the next checkpoint: frames of quiet play till it (checkpoint-frame)
   cell field level-now      \ the danger's level
+  cell field kept-back      \ frames in this room no checkpoint could be kept (said in the log once)
   cell field system-held    \ the system data not written as it changes (the ending's: `hold-system`)
 end-state
 
@@ -243,17 +244,36 @@ create records-written 36 allot          \ (and the mini-game's best times)
     was-room @ -1 rooms-id send go-to-room  entering step ! ;
 : quick-load ( -- )  -1 save-path-n !  load-file ;
 : load-slot ( n -- )  dup last-used  save-path-n !  load-file ;
-45 constant settled-in   1800 constant between-checkpoints
-: quiet? ( -- flag )   \ (she is being played, free, and nothing is after her)
-    in-play state-flag? 0=  hewie-played? or  room-id 0< or  level-now @ calm <> or if  false exit  then
-    world-held state-flag?  world-frozen state-flag? or  scene-locked state-flag? or  caught state-flag? or
-    panic-held state-flag? or  subscreen-wanted state-flag? or  pause-wanted state-flag? or
-    fiona-occupied state-flag? or  fiona-hidden state-flag? or  capture-no-end state-flag? or if  false exit  then
-    cutscene-active?  cam-scene? or  movie-status 0<> or  0= ;
+45 constant settled-in   1800 constant between-checkpoints   300 constant long-kept-back
+\ why no checkpoint can be kept now (0: it can): she isn't being played, isn't free, or he is upon her. (Not
+\ `in-play`: the opening's end clears it for good. And one of them about somewhere is no reason: with
+\ a stalker in the game, wherever he is, the danger is never calm)
+variable she-is-led   \ a script or a cutscene has her (fiona.fs, each frame)
+: why-not ( -- n )
+    hewie-played? if  1 exit  then
+    room-id 0<  room-id off-map-37 = or if  2 exit  then   \ (the extras room)
+    s" opening" actor-named 0< 0= if  3 exit  then   \ (the title)
+    level-now @ chased = if  4 exit  then
+    world-held state-flag? if  5 exit  then
+    world-frozen state-flag? if  6 exit  then
+    scene-locked state-flag? if  7 exit  then
+    caught state-flag? if  8 exit  then
+    panic-held state-flag? if  9 exit  then
+    subscreen-wanted state-flag?  pause-wanted state-flag? or if  10 exit  then
+    fiona-occupied state-flag? if  11 exit  then
+    fiona-hidden state-flag? if  12 exit  then
+    cutscene-active? if  13 exit  then
+    movie-status if  14 exit  then
+    she-is-led @ if  15 exit  then
+    0 ;
 : checkpoint-frame ( -- )
-    quiet? 0= if  check-t @ settled-in max check-t !  exit  then
+    why-not ?dup if
+        check-t @ settled-in max check-t !
+        1 kept-back +!  kept-back @ long-kept-back = if  ." no checkpoint in room " room-id . ." yet: reason " . cr  else  drop  then
+        exit
+    then
     -1 check-t +!  check-t @ 0> if  exit  then
-    between-checkpoints check-t !
+    between-checkpoints check-t !  ." checkpoint, room " room-id . cr
     checkpoint last-used  checkpoint save-path-n !  -1 sender-asked !  write-save-file ;
 
 behaviour saving
@@ -285,7 +305,7 @@ behaviour saving
           taking of  -1 wait-t +!  wait-t @ 0> 0= if  0 summoner-id send summoner-take  not-saving step !  then  endof
       endcase ;
   on entered-room ( room exit -- )   \ (a couple of frames for the room's own entry, then ours)
-      2drop  settled-in check-t !  step @ entering = if  2 wait-t !  settling step !  then ;
+      2drop  settled-in check-t !  0 kept-back !  step @ entering = if  2 wait-t !  settling step !  then ;
 end-behaviour
 
 : saves-spawn ( -- id )  saving saves-state s" saves" spawn ;

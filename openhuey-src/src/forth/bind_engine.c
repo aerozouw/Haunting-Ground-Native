@@ -2583,7 +2583,7 @@ PRIM(p_voice_lr) {   /* ( v -- l r on? ) an effects voice's volumes (24..47), an
     PUSH(on ? -1 : 0);
 }
 PRIM(p_sound_out) { snddrv_output((int)POP()); }   /* ( mode -- ) the options' sound out: 0 mono, 1 stereo, 2 Pro Logic II */
-PRIM(p_still) { gEngine.still = POP() != 0; }    /* ( flag -- ) the models and the room stand still (the actors run) */
+PRIM(p_still) { gEngine.still = (int)POP(); }    /* ( how -- ) the models and the room stand still (the actors run); 2: nobody is moved either */
 PRIM(p_cs_active) { PUSH(cutscene_active() ? -1 : 0); }
 PRIM(p_cs_total) { PUSH(cutscene_signal_total((int)POP())); }   /* ( bit -- n ) its count so far less one */
 PRIM(p_cs_next) { cutscene_next_event(); }   /* ( -- ) the scene to its next event's frame */
@@ -2791,6 +2791,10 @@ PRIM(p_root_delta) {   /* ( id -- ) ( F: -- turn dx dy dz ) its motion's root mo
     Vec3 step;
 
     actor_root_delta(a, &turn, &step);
+    if (gEngine.still) {   /* (its motion stands: the last frame's step again and again slid him off, held in mid-stride) */
+        turn = 0.0f;
+        step = vec3(0.0f, 0.0f, 0.0f);
+    }
     FPUSH(turn);
     FPUSH(step.x * a->scale);
     FPUSH(step.y * a->scale);
@@ -3635,7 +3639,10 @@ PRIM(p_freecam_set) {   /* ( on -- ) the free camera on (from the camera as it i
 }
 
 void engine_tick(Engine *e) {
-    int i;
+    static Vec3 stood[MAX_ACTORS];
+    static float faced[MAX_ACTORS];
+    static int there[MAX_ACTORS];
+    int i, was_still;
 
     e->ticks++;
     touch_ticked(e->paused);
@@ -3680,7 +3687,21 @@ void engine_tick(Engine *e) {
             actor_advance(&e->actors[i]);
         }
     }
+    if (e->still == 2) {   /* (where they stand is where they stay, whatever their scripts do) */
+        for (i = 0; i < MAX_ACTORS; i++) {
+            stood[i] = e->actors[i].pos;
+            faced[i] = e->actors[i].yaw;
+            there[i] = e->actors[i].used;
+        }
+    }
+    was_still = e->still;
     hactor_frame(e->forth);
+    for (i = 0; was_still == 2 && e->still == 2 && i < MAX_ACTORS; i++) {
+        if (there[i] && e->actors[i].used) {
+            e->actors[i].pos = stood[i];
+            e->actors[i].yaw = faced[i];
+        }
+    }
     if (e->still) {   /* (the game over: the world stands still behind it, its actors running) */
         freecam_tick(e);
         render_look_tick();

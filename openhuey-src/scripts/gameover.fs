@@ -98,7 +98,7 @@ $FF constant no-track
 \ (The original hides the characters here (each one's +0x29) - Fiona gone at once out of the arms that
 \ hold her, him shown again by his own frame. They stay, as still as the room.)
 : freeze ( -- )   \ (the panic held - the camera still - the actors and the room still; the room still
-    panic-held state-flag-set  1 still!  0e cam-shake!   \ drawn from the room's next camera set)
+    panic-held state-flag-set  2 still!  0e cam-shake!   \ drawn from the room's next camera set)
     camera-id send camera-hold ;
 \ the mini-game's run over (SceneGame_SubTransition, Hewie played): it starts again in place -
 \ Fiona played again, the camera at its pace, the panic at rest, door $10C shut, this room's doors

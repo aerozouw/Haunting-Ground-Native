@@ -63,7 +63,7 @@ typedef struct Engine {
     long ticks;
     int testing;      /* run by --test: nothing kept on disk (the system data) */
     int paused;            /* a menu is up: actors and the room stand still (`pause!`) */
-    int still;             /* the models and the room stand still, the actors run (`still!`: the game over) */
+    int still;             /* the models and the room stand still, the actors run (`still!`); 2: held where they are too (the game over) */
     int alone;             /* an actor drawn alone (its id + 1; 0: the scene as it is) - the model gallery's */
     int black_frame;       /* the next picture black under the 2D (a scene's end: the scripts' 0x62 op 11) */
     char hud[128];         /* a line of text at the bottom of the screen ("" none) */

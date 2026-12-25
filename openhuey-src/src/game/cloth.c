@@ -136,9 +136,33 @@ static Vec3 collider_push(const ClothSphere *sp, Vec3 pt, float k) {
     return sp->capsule ? capsule_push(sp, pt, k) : sphere_push(sp, pt, k);
 }
 
+/* her hair never stands: one that starts up over her head balances there, on the head's own sphere
+ * pushing it up, for a second and more. Past HAIR_UP (its direction's y) it is laid over the way it leans -
+ * back, if it leans no way. (It falls by its weight whichever way up she is: standing is never right) */
+#define HAIR_UP 0.3f
+static Vec3 hair_down(const Cloth *c, Vec3 d) {
+    float flat, k;
+
+    if (d.y <= HAIR_UP) {
+        return d;
+    }
+    flat = sqrtf(d.x * d.x + d.z * d.z);
+    if (flat < 0.05f) {
+        const Vec3 back = axis(bone(c->hang_bone), 2);
+
+        d = vec3(-back.x, 0.0f, -back.z);
+        flat = sqrtf(d.x * d.x + d.z * d.z);
+        if (flat < 0.05f) {
+            return vec3(0.0f, -1.0f, 0.0f);
+        }
+    }
+    k = sqrtf(1.0f - HAIR_UP * HAIR_UP) / flat;
+    return vec3(d.x * k, HAIR_UP, d.z * k);
+}
+
 static void hang_step(Cloth *c, const ClothSet *s, int i) {
     ClothNode *n = &c->nodes[i];
-    Vec3 prev = n->p, at;
+    Vec3 prev = n->p, at, d;
     int k;
 
     n->v = vec3_sub(n->v, s->force);
@@ -148,7 +172,11 @@ static void hang_step(Cloth *c, const ClothSet *s, int i) {
     n->v = vec3_scale(n->v, s->damp);
     n->p = vec3_add(n->p, n->v);
     at = anchor_of(c, s, i);
-    n->p = vec3_add(at, vec3_scale(unit(vec3_sub(n->p, at)), n->len));
+    d = unit(vec3_sub(n->p, at));
+    if (c->hang_set >= 0 && s->first == c->sets[c->hang_set].first) {
+        d = hair_down(c, d);
+    }
+    n->p = vec3_add(at, vec3_scale(d, n->len));
     n->v = vec3_sub(n->p, prev);
 }
 
@@ -447,6 +475,7 @@ void cloth_tick(Cloth *c) {
  * livelier than REST_DAMP, then still */
 #define REST_STEPS 90
 #define REST_DAMP 0.8f
+#define FRESH_POSES 4   /* (put somewhere, she is posed a time or two before her own motion there is on) */
 #define PUT_FAR 8.0f   /* (room units in a tick: put there, not gone - she runs about 2) */
 
 void cloth_pose(Cloth *c, Mat4 *world, int nbones, const Mat4 *place, const Mat4 *unplace) {
@@ -466,8 +495,12 @@ void cloth_pose(Cloth *c, Mat4 *world, int nbones, const Mat4 *place, const Mat4
         c->root = at;
         c->posed = 1;
     }
-    resting = c->reset;
     if (c->reset) {
+        c->fresh = FRESH_POSES;
+    }
+    resting = c->reset || c->fresh > 0;
+    c->fresh -= c->fresh > 0;
+    if (resting) {
         settle(c);
         steps = c->settle_steps + REST_STEPS;
     } else {

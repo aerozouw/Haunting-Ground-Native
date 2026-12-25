@@ -20,6 +20,7 @@ cp -r "$SRC/examples/mods/item-props" "$OUT/pkg/assets/selftest/mod"
 echo "a folder the self test opens as the game's data: nothing in it" > "$OUT/pkg/assets/selftest/data/SYSTEM/empty.txt"
 (cd "$OUT/pkg/assets" && { cat $(find . -type f | LC_ALL=C sort) | sha256sum | cut -c1-16; find * -type f | LC_ALL=C sort; } > "$OUT/files.txt" && mv "$OUT/files.txt" files.txt)
 javac -nowarn -source 11 -target 11 -classpath "$JAR" -d "$OUT/classes" $(find "$SRC/android/java" "$SDL_SRC/android-project/app/src/main/java" -name '*.java') 2>&1 | grep -v "^warning\|^Note\|warnings\?$" || true
+[ -f "$OUT/classes/org/openhuey/experiment/MainActivity.class" ] || { echo "the Java didn't compile" >&2; exit 1; }
 "$BT/d8" --release --min-api 28 --lib "$JAR" --output "$OUT/dex" $(find "$OUT/classes" -name '*.class')
 "$BT/aapt2" link -o "$OUT/base.apk" -I "$JAR" --manifest "$SRC/android/AndroidManifest.xml" -A "$OUT/pkg/assets"
 python3 -I - "$OUT" <<'P'

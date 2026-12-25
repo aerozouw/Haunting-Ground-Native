@@ -378,6 +378,7 @@ behaviour free
   on frame-end ( -- )   \ what she is doing, as the frame left her; her move
       self body? 0= if  exit  then
       unseen-frame
+      hands-off? she-is-led !
       her-mode @ her-sub @ her-cond @ her-cmd @ her-doing @ broadcast fiona-doing
       her-hit-who @ broadcast fiona-struck-by
       straining? broadcast fiona-straining

@@ -1453,6 +1453,23 @@ static void cut_draws(const float *m, const MeshVertex *v, const MeshDraw *d, in
     }
 }
 
+/* sprites cut to the screen's sides the same way, before they go to the GPU: how many vertices are
+ * left, in *out (till the next cut) */
+int render_sprites_cut(const Mat4 *mvp, const MeshVertex *v, int n, const MeshVertex **out) {
+    int k;
+
+    sCutN = 0;
+    for (k = 0; k + 3 <= n; k += 3) {
+        cut_triangle(mvp->m, &v[k]);
+    }
+    *out = sCut;
+    return sCutN;
+}
+
+/* the next mesh drawn is sprites (render_mesh_sprites): by the plain program where the rooms are */
+static int sSprites;
+void render_mesh_sprites(void) { sSprites = 1; }
+
 /* the character microprograms' clip test (tools/vudis.py: CLIP each corner, FCAND over the
  * triangle's three, the ADC bit then drops it): a triangle with a corner outside the PS2's clip
  * volume - nearer than the camera's near, beyond its far, or past the GS's 4096-wide drawing
@@ -1542,10 +1559,11 @@ void render_mesh(const GpuMesh *g, const Mat4 *mvp, const MeshDraw *d, int nd, c
     int i, multisampled = post_samples() > 1, faded = sTint[3] < 1.0f;
     const MeshVertex *corners = sClip ? sCorners : NULL;
     int solid = corners != NULL && nd > 0 && d[0].part == MESH_SOLID && !d[0].blend && !d[0].additive && !faded;
-    int plain = corners != NULL && !faded && (gRoomWay & ROOM_PLAIN), cut = corners != NULL && !faded;
+    int plain = (corners != NULL || sSprites) && !faded && (gRoomWay & ROOM_PLAIN), cut = corners != NULL && !faded;
     Cut *cut_at = NULL;
 
     sCorners = NULL;
+    sSprites = 0;
 
     if (g->vao == 0) {
         return;

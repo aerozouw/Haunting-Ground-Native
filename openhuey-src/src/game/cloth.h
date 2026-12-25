@@ -85,6 +85,7 @@ typedef struct Cloth {
     int hang_set, hang_bone;   /* reset: that set's nodes put under their anchors along the
                                 * bone's Z axis (her hair under her head) */
     int reset;                 /* settle afresh (30 steps) at the next pose */
+    int fresh;                 /* poses left that settle afresh too, after one that did */
     int pending;               /* game frames to step at the next pose */
     Vec3 root;                 /* where the model was at the last pose, `posed` once there was one */
     int posed;

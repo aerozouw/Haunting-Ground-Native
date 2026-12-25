@@ -166,6 +166,10 @@ void render_zoom(float zoom);
 void render_ps2_bands(const Mat4 *proj, float zoom, float *x, float *y);
 /* the vertices of the mesh the next render_mesh draws (as uploaded): for that one draw */
 void render_mesh_corners(const MeshVertex *v);
+/* sprites: cut to the screen's sides (the vertices left, in *out till the next cut), and the next
+ * render_mesh said to be of them (by the plain program where the rooms are: ROOM_PLAIN) */
+int render_sprites_cut(const Mat4 *mvp, const MeshVertex *v, int n, const MeshVertex **out);
+void render_mesh_sprites(void);
 /* how a room's solid part is drawn, should a GPU lose it (main.c check_picture): 0 as it should be -
  * else these, together or alone. ROOM_SPLIT: the GPU given what is drawn so far before the
  * characters; ROOM_LATE: the room after the characters, not before; ROOM_PLAIN: by a program of a

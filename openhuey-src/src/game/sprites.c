@@ -442,7 +442,17 @@ static int draw_batch(Batch *x, const Mat4 *view_proj, const Mat4 *view) {
     if ((x->flags & SPRITE_WHOLE) && !all_in_view(view_proj, sVerts, nv)) {
         return 0;
     }
-    render_mesh_stream(&x->gpu, sVerts, nv);
+    if (gRoomWay & (ROOM_PLAIN | ROOM_CUT)) {   /* (as the rooms: a Mali-G720 lost the light on the fountain in every other picture) */
+        const MeshVertex *shown;
+
+        nv = render_sprites_cut(view_proj, sVerts, nv, &shown);
+        if (nv == 0) {
+            return 0;
+        }
+        render_mesh_stream(&x->gpu, shown, nv);
+    } else {
+        render_mesh_stream(&x->gpu, sVerts, nv);
+    }
     x->nv = nv;
     draw_made(x, view_proj, tex);
     return 1;
@@ -467,6 +477,7 @@ static void draw_made(Batch *x, const Mat4 *view_proj, GpuTexture tex) {
     {
         static const uint32_t kAll[8] = {~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u};
 
+        render_mesh_sprites();
         render_mesh(&x->gpu, view_proj, &d, 1, &tex, 1, kAll);
     }
 }
