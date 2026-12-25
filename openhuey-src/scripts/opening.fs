@@ -16,7 +16,7 @@
 \   variable $26 = 1, Hewie's $27 = 0), room $2A - whose entering script does the rest.
 \ Without a window (tests, screenshots) the game starts at once.
 IN: opening
-USING: engine game-state actors messages keys vectors room-names facts flag-names ps2-screen saves subscreen.art subscreen.saving mods.menu updater languages graphics ;
+USING: touch engine game-state actors messages keys vectors room-names facts flag-names ps2-screen saves subscreen.art subscreen.saving mods.menu updater languages graphics ;
 
 6 constant movie-layer   7 constant menu-layer   \ (over everything)
 
@@ -203,6 +203,16 @@ defer title-menu-hook ( -- )
 : ended? ( -- flag )  dog @ motion-done? ;   \ (played once, at its last frame)
 : title-up? ( -- flag )  stage @ opening-movie <  stage @ started > or ;   \ (the menu, his getting up and barking, the slots, the options)
 
+: buttons-told ( -- )   \ (the touch buttons: those this stage reads - the options and the settings tell their own)
+    stage @ case
+        on-menu of  pick-buttons  endof
+        on-slots of  list-buttons  endof   on-language of  list-buttons  endof   on-update of  list-buttons  endof
+        on-mods of  list-buttons page-buttons or  endof
+        getting-up of  no-buttons  endof   barking of  no-buttons  endof
+        opening-movie of  start-skips  endof
+        drop exit
+    endcase  touch-menu ;
+
 behaviour opening-the-game
   on spawned ( -- )
       self subscribe tick  self subscribe frame-end
@@ -221,7 +231,7 @@ behaviour opening-the-game
           barking of  ended? if  movie-start  then  endof
           opening-movie of  movie-status 1 <>  start-button button-pressed? or if  movie-over  then  endof   \ (SceneTitle: Start skips)
       endcase ;
-  on frame-end ( -- )  title-up? if  frame-him  then  menu-draw  draw-opening-movie ;
+  on frame-end ( -- )  title-up? if  frame-him  then  menu-draw  draw-opening-movie  buttons-told ;
   on killed ( -- )   \ (free play: the title or the movie cut short)
       title-up? if  title-end  then  stage @ opening-movie = if  movie-close  movie-layer ui-clear  then ;
 end-behaviour

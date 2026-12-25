@@ -8,7 +8,7 @@
 \ typed (0x10). Closing, it tells whoever showed it, with the option chosen - and so as another
 \ message takes its place (Task_Open). Drawn on the retained UI layer.
 IN: window
-USING: engine actors messages keys ;
+USING: touch engine actors messages keys ;
 
 2 constant text-layer      \ (the UI layers: 0 the movie, 1 the fade, 2 the window)
 
@@ -104,14 +104,15 @@ create cursor-text  cursor-glyph c,
 : cursor ( -- )   \ the hand before the option picked: 20 of the PS2's pixels left of it (Task_DrawPage)
     picked @ message-option-at  {: pg line col :}
     cursor-text 1  line line-start line col indent +  scale @ 10 * -  line line-y  cursor-palette palette-words ;
+: may-cancel? ( -- flag )  message-choice-flags 1 and 0= ;   \ (the flags' bit 0 clear)
 : draw ( -- )
-    text-layer ui-clear  open? touch-asks
+    text-layer ui-clear
     open? 0= if  exit  then
     shown @ message-layout drop   \ (the C layout is one at a time: lay it out again to read it)
     page @ message-lines measure  boxed? if  panel  then
     page @ message-lines 0 ?do  i typed-line  loop
     page-typed? 0= if  exit  then
-    choosing? if  cursor  then
+    choosing? if  cursor  pick-buttons  may-cancel? if  back-button or  then  touch-menu  then
     last-page? 0= if  more-mark  then ;
 
 \ ---- answering ----
@@ -128,7 +129,6 @@ create cursor-text  cursor-glyph c,
 \ line (one alone there: as down / up). The menu's sounds ----
 : se ( id -- )  5 bank-sound ;
 $2A constant cursor-sound   $2B constant decide-sound   $2C constant cancel-sound
-: may-cancel? ( -- flag )  message-choice-flags 1 and 0= ;   \ (the flags' bit 0 clear)
 : option-line ( i -- line )  message-option-at drop nip ;
 : options ( -- n )  message-options ;
 : round ( i -- i' )  options + options mod ;

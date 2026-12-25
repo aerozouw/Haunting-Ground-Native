@@ -26,6 +26,7 @@
 #include "core/files.h"
 #include "forth.h"
 #include "game/engine.h"
+#include "game/cutscene.h"
 #include "game/particles.h"
 #include "game/progress.h"
 #include "game/things.h"
@@ -61,11 +62,12 @@ static void p_exit_status(Forth *f, Word *w) {   /* ( n -- ) a test's exit statu
     (void)w;
     sTestStatus = (int)forth_pop(f);
 }
-static int sAsking;   /* a message is up, which the buttons answer (for this many pictures yet) */
-static void p_touch_asks(Forth *f, Word *w) {   /* ( flag -- ) a message is up: the touch buttons answer it */
-    (void)w;
-    sAsking = forth_pop(f) != 0 ? 4 : 0;
-}
+/* the touch buttons told what is going on (scripts/touch.fs has the words for what) */
+static void p_touch_menu(Forth *f, Word *w) { (void)w; touch_menu((int)forth_pop(f)); }   /* ( bits -- ) a screen is up, answering to these buttons */
+static void p_touch_near(Forth *f, Word *w) { (void)w; touch_near((int)forth_pop(f)); }   /* ( what -- ) what the action button does here */
+static void p_touch_can(Forth *f, Word *w) { (void)w; touch_can((int)forth_pop(f)); }     /* ( bits -- ) what else she can do now */
+static void p_touch_shows(Forth *f, Word *w) { (void)w; forth_push(f, touch_shows((SDL_Scancode)forth_pop(f)) ? -1 : 0); }   /* ( key -- flag ) (tests) a button for it is there */
+static void p_touch_forget(Forth *f, Word *w) { (void)f; (void)w; touch_forget(); }   /* ( -- ) (tests) nothing told yet */
 
 static void p_error_count(Forth *f, Word *w) {   /* ( -- n ) errors raised (not in `catch`) so far */
     (void)w;
@@ -749,8 +751,6 @@ static void keep_tick(Engine *e) {
     }
 }
 
-#define IN_PLAY 0x28       /* (scripts/flag-names.fs in-play: no title) */
-static int state_flag(int n) { return (int)(gProgress.state[n / 32] >> (n % 32) & 1u); }
 
 /* (sSmooth) a picture is done sooner or later in its turn, and on a screen of 120 a second that made
  * it one turn early or late: 8 or 25 ms, not 17. So it is held till 4 ms before its time, and the
@@ -878,9 +878,7 @@ the_2d:
         e->screenshot[0] = 0;
     }
     console_draw(&e->console, e->width, e->height);
-    touch_mode(movie_status() == MOVIE_PLAYING ? (movie_paused() ? TOUCH_MOVIE_PAUSED : TOUCH_MOVIE)
-               : e->paused || sAsking > 0 || !state_flag(IN_PLAY) ? TOUCH_MENU : TOUCH_PLAY);
-    sAsking -= sAsking > 0;
+    touch_scene(!cutscene_active() ? SCENE_NONE : movie_status() == MOVIE_PLAYING && !movie_paused() ? SCENE_MOVIE : SCENE_ON);
     touch_draw(e->width, e->height);
     render_end();
     hold_picture();
@@ -934,7 +932,11 @@ static void start_scripts(Engine *e, int hidden) {
     forth_report_crashes(e->forth);   /* (a crash names the Forth words running) */
     bind_update(e->forth);
     forth_set_effect(e->forth, forth_prim(e->forth, "exit-status", p_exit_status), "( n -- )");
-    forth_set_effect(e->forth, forth_prim(e->forth, "touch-asks", p_touch_asks), "( flag -- )");
+    forth_set_effect(e->forth, forth_prim(e->forth, "touch-menu", p_touch_menu), "( bits -- )");
+    forth_set_effect(e->forth, forth_prim(e->forth, "touch-near", p_touch_near), "( what -- )");
+    forth_set_effect(e->forth, forth_prim(e->forth, "touch-can", p_touch_can), "( bits -- )");
+    forth_set_effect(e->forth, forth_prim(e->forth, "touch-shows?", p_touch_shows), "( key -- flag )");
+    forth_set_effect(e->forth, forth_prim(e->forth, "touch-forget", p_touch_forget), "( -- )");
     forth_set_effect(e->forth, forth_prim(e->forth, "error-count", p_error_count), "( -- n )");
     forth_constant(e->forth, "hidden?", hidden ? -1 : 0);   /* (no window: tests, screenshots - no title, a new game at once; --title: the title even so) */
     forth_constant(e->forth, "full-tests?", sFullTests ? -1 : 0);   /* (a full test run: the long tests too) */

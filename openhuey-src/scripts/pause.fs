@@ -7,7 +7,7 @@
 \   back, Cancel skips - the screen darkens to black and movie-skipped is set for the scene's
 \   script, which ends the scene and closes it (pause-wanted).
 IN: pause
-USING: engine game-state actors messages keys facts flag-names ps2-screen ;
+USING: touch engine game-state actors messages keys facts flag-names ps2-screen ;
 
 5 constant pause-layer   \ (the UI layers: 0 the movie, 1 the fade, 2 the window, 3 unused, 4 subtitles, 5 this)
 
@@ -143,9 +143,17 @@ $D8D0C400 constant plain-colour   \ (the font's own, palette 0: its white tinted
         menu-closing of  back-to-game-msg quit-msg $C4 $20 chosen  back-to-game-msg $C8 centred  quit-msg $E8 centred  endof
         >r  exit-to-title-msg $C8 centred  yes-msg no-msg $E4 $14 chosen  yes-msg $E8 centred  no-msg $FC centred  r>   \ (asking, quitting)
     endcase ;
+: buttons-told ( -- )   \ (the touch buttons: those this stage reads)
+    stage @ case
+        movie-opening of  resume-button skip-button or  endof   movie-on of  resume-button skip-button or  endof
+        opening of  resume-button list-button or  endof   open of  resume-button list-button or  endof
+        on-menu of  pick-buttons  endof   asking of  list-buttons  endof
+        no-buttons swap
+    endcase  touch-menu ;
 : draw ( -- )
     pause-layer ui-clear
     stage @ closed = if  exit  then
+    buttons-told
     frame!  screen-size nip 224 / 1 max pen !
     pause-layer  0 0 screen-size  dim  ui-rect
     in-movie? if  unpause-msg $140 $190 line-at  skip-msg $140 $1A4 line-at  else  play-lines  then ;

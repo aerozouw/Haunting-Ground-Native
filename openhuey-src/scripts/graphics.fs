@@ -5,7 +5,7 @@
 \ (platform.h: the keys bound to each of the game's actions) and fullscreen are saved to
 \ controls.fs there as they change.
 IN: graphics
-USING: engine keys ;
+USING: touch engine keys ;
 
 variable menu-open  0 menu-open !
 variable from-menu  0 from-menu !   \ opened from one of the game's menus: the pad's buttons and stick are its (over the play, F1, they are the game's)
@@ -297,6 +297,7 @@ variable row-h  variable col-w
 : first-row ( -- i )  selected @ shown-rows 2/ -  #items @ shown-rows -  min  0 max ;
 : draw-menu
     menu-open @ 0= if  exit  then
+    from-menu @ if  list-buttons page-buttons or touch-menu  then
     screen-size nip 900 >= if 3 else 2 then pen-scale
     char-size row-h ! col-w !
     $0A0C10D8 pen-color  16 16  col-w @ 60 *  shown-rows 2 + row-h @ * 16 +  draw-rect

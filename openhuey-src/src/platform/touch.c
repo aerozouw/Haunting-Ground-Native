@@ -7,41 +7,117 @@
 #include <stdio.h>
 #include <string.h>
 
-/* a button's icon in each mode (NONE: not there), its place in units of the window's height, from
- * the right edge (x < 0) or the left, and from the top */
-#define NONE (-1)
 #define ICON_SIZE 256
+
+/* where a button belongs */
+enum { IN_PLAY, IN_MENU, IN_MOVIE };
+/* a button: its icon; its place in units of the window's height, from the right edge (x < 0) or
+ * the left, and from the top; its key; the bits it is there for (of touch_can / touch_menu; 0: always) */
 typedef struct TouchButton {
-    int icon[4];
+    int in, icon;
     float x, y, r;
     SDL_Scancode key;
-    float menu_x, menu_y;   /* its place in a menu (0: the same) */
+    int needs;
 } TouchButton;
 
 static const TouchButton kButtons[] = {
-    {{ICON_HAND, NONE, NONE, NONE}, -0.20f, 0.74f, 0.105f, SDL_SCANCODE_C},            /* circle: the action */
-    {{ICON_RUN, ICON_YES, NONE, NONE}, -0.45f, 0.84f, 0.090f, SDL_SCANCODE_X},         /* cross */
-    {{ICON_KICK, ICON_SORT, NONE, NONE}, -0.41f, 0.60f, 0.080f, SDL_SCANCODE_Z},       /* square */
-    {{ICON_DROP, ICON_NO, NONE, ICON_SKIP}, -0.18f, 0.49f, 0.070f, SDL_SCANCODE_V},    /* triangle */
-    {{ICON_CROUCH, ICON_LEFT, NONE, NONE}, -0.66f, 0.70f, 0.070f, SDL_SCANCODE_Q, -0.86f, 0.86f},     /* L1 */
-    {{ICON_BACK, ICON_RIGHT, NONE, NONE}, -0.68f, 0.89f, 0.070f, SDL_SCANCODE_E, -0.67f, 0.86f},      /* R1 */
-    {{ICON_PAW, NONE, NONE, NONE}, -0.37f, 0.39f, 0.070f, SDL_SCANCODE_F},             /* R3: to Hewie */
-    {{ICON_BAG, NONE, NONE, NONE}, -0.13f, 0.12f, 0.070f, SDL_SCANCODE_TAB},           /* select: the menu */
-    {{ICON_PAUSE, NONE, ICON_PAUSE, ICON_PLAY}, 0.13f, 0.12f, 0.065f, SDL_SCANCODE_RETURN},   /* start */
+    {IN_PLAY, ICON_HAND, -0.20f, 0.74f, 0.115f, SDL_SCANCODE_C, 0},            /* circle: the action */
+    {IN_PLAY, ICON_RUN, -0.46f, 0.84f, 0.090f, SDL_SCANCODE_X, 0},             /* cross, held */
+    {IN_PLAY, ICON_KICK, -0.43f, 0.61f, 0.080f, SDL_SCANCODE_Z, 0},            /* square */
+    {IN_PLAY, ICON_THROW, -0.17f, 0.48f, 0.070f, SDL_SCANCODE_V, CAN_THROW},   /* triangle */
+    {IN_PLAY, ICON_DROP, -0.17f, 0.48f, 0.070f, SDL_SCANCODE_V, CAN_SET_DOWN},
+    {IN_PLAY, ICON_CROUCH, -0.66f, 0.70f, 0.070f, SDL_SCANCODE_Q, 0},          /* L1, held */
+    {IN_PLAY, ICON_BACK, -0.69f, 0.89f, 0.070f, SDL_SCANCODE_E, 0},            /* R1 */
+    {IN_PLAY, ICON_PAW, -0.44f, 0.36f, 0.075f, SDL_SCANCODE_F, CAN_COMMAND},   /* R3 and the right stick */
+    {IN_PLAY, ICON_BAG, -0.13f, 0.12f, 0.070f, SDL_SCANCODE_TAB, 0},           /* select: the menu */
+    {IN_PLAY, ICON_PAUSE, 0.13f, 0.12f, 0.065f, SDL_SCANCODE_RETURN, 0},       /* start */
+
+    {IN_MENU, ICON_YES, -0.20f, 0.74f, 0.105f, SDL_SCANCODE_X, MENU_OK},
+    {IN_MENU, ICON_YES, -0.20f, 0.74f, 0.105f, SDL_SCANCODE_C, MENU_ACT},
+    {IN_MENU, ICON_SKIP, -0.20f, 0.74f, 0.105f, SDL_SCANCODE_V, MENU_SKIP},
+    {IN_MENU, ICON_SKIP, -0.20f, 0.74f, 0.105f, SDL_SCANCODE_RETURN, MENU_START_SKIPS},
+    {IN_MENU, ICON_NO, -0.45f, 0.84f, 0.085f, SDL_SCANCODE_V, MENU_BACK},
+    {IN_MENU, ICON_SORT, -0.42f, 0.61f, 0.075f, SDL_SCANCODE_Z, MENU_SORT},
+    {IN_MENU, ICON_RESET, -0.42f, 0.61f, 0.075f, SDL_SCANCODE_Z, MENU_RESET},
+    {IN_MENU, ICON_GEAR, -0.17f, 0.49f, 0.070f, SDL_SCANCODE_C, MENU_SETTINGS},
+    {IN_MENU, ICON_LEFT, 0.13f, 0.32f, 0.070f, SDL_SCANCODE_Q, MENU_PAGES},
+    {IN_MENU, ICON_RIGHT, -0.13f, 0.32f, 0.070f, SDL_SCANCODE_E, MENU_PAGES},
+    {IN_MENU, ICON_PLAY, 0.13f, 0.12f, 0.070f, SDL_SCANCODE_RETURN, MENU_RESUME},
+    {IN_MENU, ICON_SKIP, 0.13f, 0.12f, 0.070f, SDL_SCANCODE_RETURN, MENU_DONE},
+    {IN_MENU, ICON_LIST, -0.13f, 0.12f, 0.070f, SDL_SCANCODE_TAB, MENU_LIST},
+    {IN_MENU, ICON_UP, 0.36f, 0.58f, 0.078f, SDL_SCANCODE_UP, MENU_ARROWS},
+    {IN_MENU, ICON_DOWN, 0.36f, 0.86f, 0.078f, SDL_SCANCODE_DOWN, MENU_ARROWS},
+    {IN_MENU, ICON_LEFT, 0.20f, 0.72f, 0.078f, SDL_SCANCODE_LEFT, MENU_ARROWS},
+    {IN_MENU, ICON_RIGHT, 0.52f, 0.72f, 0.078f, SDL_SCANCODE_RIGHT, MENU_ARROWS},
+
+    {IN_MOVIE, ICON_PAUSE, 0.13f, 0.12f, 0.065f, SDL_SCANCODE_RETURN, 0},
 };
 #define NBUTTONS (int)(sizeof(kButtons) / sizeof(kButtons[0]))
 
-static int sMode;
+/* pushed from the paw: up, down, right, left - what each tells Hewie (the right stick's gestures) */
+static const struct { int icon; float x, y; SDL_Scancode key; } kCommands[4] = {
+    {ICON_GO, 0.0f, -1.0f, SDL_SCANCODE_I},
+    {ICON_COME, 0.0f, 1.0f, SDL_SCANCODE_K},
+    {ICON_HEART, 1.0f, 0.0f, SDL_SCANCODE_L},
+    {ICON_SCOLD, -1.0f, 0.0f, SDL_SCANCODE_J},
+};
 
-void touch_mode(int mode) { sMode = mode; }
+/* what was told last, and for how many pictures yet it counts (a tick is two at 60 a second) */
+#define TOLD 6
+typedef struct Told { int what, left; } Told;
+static Told sMenu, sNear, sCan;
+static int sScene;
+
+static void tell(Told *t, int what) {
+    t->what = what;
+    t->left = TOLD;
+}
+void touch_menu(int bits) { tell(&sMenu, bits); }
+void touch_near(int what) { tell(&sNear, what); }
+void touch_can(int bits) { tell(&sCan, bits); }
+void touch_scene(int scene) { sScene = scene; }
+
+static int where(void) { return sMenu.left > 0 ? IN_MENU : sScene == SCENE_MOVIE ? IN_MOVIE : IN_PLAY; }
+
+static bool there(const TouchButton *b) {
+    const int in = where();
+
+    if (b->in != in) {
+        return false;
+    }
+    if (in == IN_PLAY && sCan.left <= 0) {
+        return b->needs != CAN_SET_DOWN;   /* (not told: all, the triangle once) */
+    }
+    return b->needs == 0 || (b->needs & (in == IN_MENU ? sMenu.what : sCan.what)) != 0;
+}
+
+bool touch_shows(SDL_Scancode key) {
+    int i;
+
+    for (i = 0; i < NBUTTONS; i++) {
+        if (kButtons[i].key == key && there(&kButtons[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void touch_forget(void) { sMenu.left = sNear.left = sCan.left = 0; }
+
+static int icon_of(const TouchButton *b) {
+    static const int kNear[] = {ICON_HAND, ICON_HAND, ICON_LOOK, ICON_HIDE, ICON_DOOR, ICON_LADDER};
+
+    return b->icon == ICON_HAND && sNear.left > 0 && sNear.what > 0 && sNear.what <= NEAR_LADDER ? kNear[sNear.what] : b->icon;
+}
 
 #define STICK_RADIUS 0.16f   /* (a finger this far from where it landed: the stick right over) */
 #define STICK_DEAD 0.2f
 #define STICK_KEY 0.5f
-#define SWIPE 0.12f          /* (this far: a gesture) */
+#define SWIPE 0.09f          /* (this far: pushed that way) */
+#define FAN 0.19f            /* (Hewie's commands: this far from the paw) */
 #define TAP_NS 300000000ull
 
-enum { FREE, STICK, BUTTON, LOOSE, SPENT };
+enum { FREE, STICK, BUTTON, COMMAND, LOOSE };
 
 typedef struct Finger {
     int kind, button;
@@ -60,30 +136,34 @@ void touch_open(void) {
     memset(sFinger, 0, sizeof(sFinger));
 #ifdef __ANDROID__
     sSeen = 1;   /* (a phone: shown from the start) */
+#else
+    sSeen = SDL_getenv("OPENHUEY_TOUCH") != NULL;   /* (to look at them without one) */
 #endif
 }
 
-static float button_x(const TouchButton *b) {
-    float x = sMode == TOUCH_MENU && b->menu_x != 0.0f ? b->menu_x : b->x;
-
-    return x < 0.0f ? sAspect + x : x;
-}
-
-static float button_y(const TouchButton *b) {
-    return sMode == TOUCH_MENU && b->menu_y != 0.0f ? b->menu_y : b->y;
-}
+static float button_x(const TouchButton *b) { return b->x < 0.0f ? sAspect + b->x : b->x; }
 
 static int button_at(float x, float y) {
     int i;
 
     for (i = 0; i < NBUTTONS; i++) {
-        float dx = x - button_x(&kButtons[i]), dy = y - button_y(&kButtons[i]), r = kButtons[i].r * 1.15f;
+        float dx = x - button_x(&kButtons[i]), dy = y - kButtons[i].y, r = kButtons[i].r * 1.15f;
 
-        if (kButtons[i].icon[sMode] != NONE && dx * dx + dy * dy < r * r) {
+        if (there(&kButtons[i]) && dx * dx + dy * dy < r * r) {
             return i;
         }
     }
     return -1;
+}
+
+/* the way a finger is pushed from where it landed: 0 up, 1 down, 2 right, 3 left; -1 not far enough */
+static int way_of(const Finger *f) {
+    float dx = f->x - f->x0, dy = f->y - f->y0;
+
+    if (dx * dx + dy * dy < SWIPE * SWIPE) {
+        return -1;
+    }
+    return fabsf(dx) > fabsf(dy) ? (dx > 0.0f ? 2 : 3) : (dy > 0.0f ? 1 : 0);
 }
 
 static Finger *finger_of(SDL_FingerID id) {
@@ -127,7 +207,9 @@ void touch_event(const SDL_Event *e, Input *in) {
         f->y0 = f->y = y;
         f->at = SDL_GetTicksNS();
         f->button = button_at(x, y);
-        if (f->button >= 0) {
+        if (f->button >= 0 && kButtons[f->button].icon == ICON_PAW) {
+            f->kind = COMMAND;   /* (told as it is let go) */
+        } else if (f->button >= 0) {
             f->kind = BUTTON;
             in->pressed[kButtons[f->button].key] = true;
             sTapped[kButtons[f->button].key] = true;
@@ -141,18 +223,18 @@ void touch_event(const SDL_Event *e, Input *in) {
     }
     f->x = x;
     f->y = y;
-    if (f->kind == LOOSE) {
-        float dx = f->x - f->x0, dy = f->y - f->y0;
+    if (e->type == SDL_EVENT_FINGER_UP) {
+        const int way = way_of(f);
+        SDL_Scancode k = SDL_SCANCODE_UNKNOWN;
 
-        if (dx * dx + dy * dy > SWIPE * SWIPE) {   /* up I, down K, right L, left J (platform.c pad_gestures) */
-            SDL_Scancode k = fabsf(dx) > fabsf(dy) ? (dx > 0.0f ? SDL_SCANCODE_L : SDL_SCANCODE_J)
-                                                   : (dy > 0.0f ? SDL_SCANCODE_K : SDL_SCANCODE_I);
-
+        if (f->kind == COMMAND) {
+            k = way < 0 ? SDL_SCANCODE_F : kCommands[way].key;
+        } else if (f->kind == LOOSE && where() == IN_PLAY && way < 0 && SDL_GetTicksNS() - f->at < TAP_NS) {
+            k = SDL_SCANCODE_C;
+        }
+        if (k != SDL_SCANCODE_UNKNOWN) {
             in->pressed[k] = true;
-            f->kind = SPENT;
-        } else if (sMode != TOUCH_MENU && e->type == SDL_EVENT_FINGER_UP && SDL_GetTicksNS() - f->at < TAP_NS) {
-            in->pressed[SDL_SCANCODE_C] = true;
-            sTapped[SDL_SCANCODE_C] = true;
+            sTapped[k] = true;
         }
     }
     if (e->type != SDL_EVENT_FINGER_MOTION) {
@@ -162,6 +244,8 @@ void touch_event(const SDL_Event *e, Input *in) {
 
 void touch_poll(Input *in, bool *held) {
     static const SDL_Scancode kKeys[4] = {SDL_SCANCODE_A, SDL_SCANCODE_D, SDL_SCANCODE_W, SDL_SCANCODE_S};
+    static const SDL_Scancode kArrows[4] = {SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_UP, SDL_SCANCODE_DOWN};
+    const bool menu = where() == IN_MENU;   /* (some of the menus read the arrows alone) */
     float sx = 0.0f, sy = 0.0f;
     bool now[4];
     int i;
@@ -178,6 +262,8 @@ void touch_poll(Input *in, bool *held) {
 
         if (f->kind == BUTTON) {
             held[kButtons[f->button].key] = true;
+        } else if (f->kind == LOOSE && menu && way_of(f) >= 0) {
+            held[kCommands[way_of(f)].key] = true;   /* (the galleries: the right stick held over) */
         } else if (f->kind == STICK) {
             float len;
 
@@ -205,6 +291,10 @@ void touch_poll(Input *in, bool *held) {
             held[kKeys[i]] = true;
             if (!sWas[i]) {
                 in->pressed[kKeys[i]] = true;
+            }
+            if (menu) {
+                held[kArrows[i]] = true;
+                in->pressed[kArrows[i]] = in->pressed[kArrows[i]] || !sWas[i];
             }
         }
         sWas[i] = now[i];
@@ -260,8 +350,21 @@ static void put(int which, float x, float y, float r, uint32_t rgba) {
     render_image(icon(which), x - r, y - r, r * 2.0f, r * 2.0f, rgba);
 }
 
+/* a button: pressed, lit (it would do something here), its colours so many times fainter */
+static void button(int which, float x, float y, float r, int down, int lit, uint32_t faint) {
+#define FAINT(c) (((c) & 0xFFFFFF00u) | (((c) & 0xFFu) / faint))
+    put(ICON_DISC, x, y, r, FAINT(down ? 0xB8925AB0u : lit ? 0x5A421CB0u : 0x14101080u));
+    put(ICON_RING, x, y, r, FAINT(down || lit ? 0xFFE9C0E0u : 0xC8AA78A0u));
+    put(which, x, y, r * 0.74f, FAINT(down || lit ? 0xFFFFFFFFu : 0xF0E6D4C8u));
+#undef FAINT
+}
+
+static void forget(Told *t) { t->left -= t->left > 0; }
+
 void touch_draw(int w, int h) {
     const float u = (float)h, scale = u >= 900.0f ? 3.0f : 2.0f;
+    const Finger *commanding = NULL;
+    uint32_t faint;
     int i, k;
 
     if (sRate[0] != 0) {
@@ -271,24 +374,39 @@ void touch_draw(int w, int h) {
         render_text(((float)w - render_text_width(small, n)) / 2.0f, render_line_height(small), small, 0xFFFFFF90, sRate, n);
     }
     if (!sSeen || h <= 0) {
+        forget(&sMenu);
+        forget(&sNear);
+        forget(&sCan);
         return;
     }
     render_blend_2d(0, 0);
     sAspect = (float)w / (float)h;
+    for (k = 0; k < 10; k++) {
+        commanding = sFinger[k].kind == COMMAND ? &sFinger[k] : commanding;
+    }
+    faint = commanding != NULL || (where() == IN_PLAY && sScene == SCENE_ON) ? 3 : 1;
     for (i = 0; i < NBUTTONS; i++) {
         const TouchButton *b = &kButtons[i];
-        float x = button_x(b) * u, y = button_y(b) * u, r = b->r * u;
+        float x = button_x(b) * u, y = b->y * u, r = b->r * u;
+        const int which = icon_of(b);
         int down = 0;
 
-        if (b->icon[sMode] == NONE) {
+        if (!there(b)) {
             continue;
         }
         for (k = 0; k < 10; k++) {
-            down |= sFinger[k].kind == BUTTON && sFinger[k].button == i;
+            down |= (sFinger[k].kind == BUTTON || sFinger[k].kind == COMMAND) && sFinger[k].button == i;
         }
-        put(ICON_DISC, x, y, r, down ? 0xB8925AB0 : 0x14101080);
-        put(ICON_RING, x, y, r, down ? 0xFFE9C0E0 : 0xC8AA78A0);
-        put(b->icon[sMode], x, y, r * 0.74f, down ? 0xFFFFFFFF : 0xF0E6D4C8);
+        button(which, x, y, r, down, b->icon == ICON_HAND && sNear.left > 0 && sNear.what != NEAR_NOTHING, down ? 1 : faint);
+    }
+    if (commanding != NULL) {   /* Hewie's commands round the paw, the one pushed at lit */
+        const TouchButton *b = &kButtons[commanding->button];
+        const int way = way_of(commanding);
+
+        for (i = 0; i < 4; i++) {
+            button(kCommands[i].icon, (button_x(b) + kCommands[i].x * FAN) * u, (b->y + kCommands[i].y * FAN) * u,
+                   0.075f * u, i == way, 0, 1);
+        }
     }
     for (k = 0; k < 10; k++) {
         const Finger *f = &sFinger[k];
@@ -306,4 +424,7 @@ void touch_draw(int w, int h) {
         }
     }
     render_end();
+    forget(&sMenu);
+    forget(&sNear);
+    forget(&sCan);
 }

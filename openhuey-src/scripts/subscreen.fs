@@ -5,7 +5,7 @@
 \ file opens and closes it, gives the keys to what is showing and draws it. Also the tab that
 \ slides in when the story hands her an item (the scripts' 0xBE, SubScreen_DrawTab).
 IN: subscreen
-USING: engine game-state actors messages keys facts flag-names items items.tables ps2-screen subscreen.state subscreen.art subscreen.input subscreen.box subscreen.lists subscreen.map subscreen.options subscreen.plate subscreen.slots subscreen.saving subscreen.costumes subscreen.extras subscreen.galleries graphics ;
+USING: touch engine game-state actors messages keys facts flag-names items items.tables ps2-screen subscreen.state subscreen.art subscreen.input subscreen.box subscreen.lists subscreen.map subscreen.options subscreen.plate subscreen.slots subscreen.saving subscreen.costumes subscreen.extras subscreen.galleries graphics ;
 
 <PRIVATE
 \ ---- which art is in the background group: the menu's, the plate's, the slot machine's ----
@@ -115,9 +115,34 @@ USING: engine game-state actors messages keys facts flag-names items items.table
     255 openness @ - s>f 255e f/  {: F: v :}
     1e v sound-volume!  v f>cell music-id send music-duck  v stage-music-volume! ;
 
+\ ---- the touch buttons: those that what is showing reads ----
+: page-reads ( -- bits )
+    page @ case
+        pg-items of  list-buttons page-buttons or sort-button or  endof
+        pg-map of  back-button page-buttons or arrow-buttons or  endof
+        pg-files of  back-button page-buttons or arrow-buttons or  endof
+        pg-options of
+            opt-editing @ if  list-buttons  else
+                list-buttons reset-button or settings-button or  options-only @ 0= if  page-buttons or  then
+            then  endof
+        >r list-buttons page-buttons or r>
+    endcase ;
+: gallery-reads ( -- bits )   \ (a figure or a picture shown: its bars and help too)
+    list-buttons page-buttons or
+    gal-kind @ dup gal-models = swap gal-art = or  gal-step @ 0<> and if  list-button or  done-button or  then ;
+: buttons-told ( -- )
+    stage @ up <> if  no-buttons touch-menu exit  then
+    mode @ case
+        on-page of  page-reads  endof
+        on-actions of  list-buttons page-buttons or  endof
+        on-plate of  list-buttons page-buttons or  done-button or  endof
+        on-gallery of  gallery-reads  endof
+        >r list-buttons r>
+    endcase  touch-menu ;
+
 \ ---- a frame with the world held ----
 : held-frame ( -- )
-    1 frames +!  stage @ shut <> if  broadcast menu-frame  then
+    1 frames +!  stage @ shut <> if  broadcast menu-frame  buttons-told  then
     stage @ case
         opening of  16 openness +!  openness @ 128 >= if  128 openness !  up stage !  then  sub-volume  endof
         up of  showing? if  draw exit  then   \ (OpenHuey's settings over it: the keys theirs)

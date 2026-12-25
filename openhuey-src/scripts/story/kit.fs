@@ -5,7 +5,7 @@
 \ The places themselves: story/places/*.fs. A room without one still runs its converted
 \ scripts (story/room.fs).
 IN: story.kit
-USING: engine game-state actors messages common vectors facts flag-names story-names stalker-names room-names effects hewie-names hewie.anims floor-flags keys mods ;
+USING: touch engine game-state actors messages common vectors facts flag-names story-names stalker-names room-names effects hewie-names hewie.anims floor-flags keys mods ;
 
 \ ---- the characters a place directs: Fiona, Hewie, the stalker in the game ----
 3 constant #people
@@ -849,7 +849,15 @@ $800A constant plain-marker   $800B constant way-marker   $800C constant look-ma
     offered 0= if  markers-off exit  then   \ (a message to read, or straining)
     fiona-doing-now @ backstep-doing = if  2drop markers-off exit  then
     show-marker ;
-: prompt-out ( -- )  prompt-frame  danger-now @ danger-was ! ;
+: near-now ( -- what )   \ (what the action button does here, for the touch button: as `offered`, a message to read too)
+    scene-locked state? if  near-nothing exit  then
+    offer-xt @ if
+        offer-when @ case  calm-only of  near-look  endof  hiding-spot of  near-hide  endof  near-thing swap  endcase  exit
+    then
+    offer-msg @ if  near-look exit  then
+    could-now @  dup 0<  over strain-could = or if  drop near-nothing exit  then
+    ladder-could and if  near-ladder  else  near-door  then ;
+: prompt-out ( -- )  near-now touch-near  prompt-frame  danger-now @ danger-was ! ;
 : kind-told ( -- )  stalker 0< if  -1  else  st-kind-now @  then  pursuer-kind! ;   \ (the engine's: WispColumn_Update reads his kind)
 \ her doing, run: she is held for it
 create spot-xts #activities cells allot

@@ -11,7 +11,7 @@
 \ once, the movie stopped but its last picture kept over everything (the overlay off), then the
 \ tints and on.
 IN: gameover
-USING: engine game-state actors messages keys facts flag-names story-names room-names ps2-screen ;
+USING: touch engine game-state actors messages keys facts flag-names story-names room-names ps2-screen ;
 
 6 constant movie-layer   9 constant black-layer
 
@@ -178,6 +178,7 @@ behaviour ending-the-game
           then
           exit
       then
+      step @ over-done <> if  step @ drifting = if  ok-button  else  no-buttons  then  touch-menu  then
       kind @ movie-death = if  run-movie  else  run  then ;
   on frame-end ( -- )  draw ;
 end-behaviour

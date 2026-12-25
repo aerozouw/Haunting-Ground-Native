@@ -2,7 +2,7 @@
 \ controls, standing, walking, running and turning, her footsteps, going out by exits; F4: struck
 \ and caught (fiona/hurt.fs).
 IN: fiona
-USING: engine vectors game-state facts actors messages common paths doors saves fiona.companion fiona.state fiona.anims fiona.model fiona.controls fiona.moving fiona.spots fiona.doors fiona.slam fiona.ladder fiona.push fiona.fear fiona.looks fiona.commands fiona.moves fiona.hurt fiona.seized fiona.defend fiona.voice fiona.letgo flag-names ;
+USING: touch engine vectors game-state facts actors messages common paths doors saves fiona.companion fiona.state fiona.anims fiona.model fiona.controls fiona.moving fiona.spots fiona.doors fiona.slam fiona.ladder fiona.push fiona.fear fiona.looks fiona.commands fiona.moves fiona.hurt fiona.seized fiona.defend fiona.voice fiona.letgo flag-names ;
 
 
 \ ---- her own request here, for the story's prompt (Progress_CharRequests): an exit's door area she
@@ -302,6 +302,11 @@ $1C constant softened-layer
     her-mode @ held-mode =
     her-mode @ command-mode =  her-sub @ dup rouse-cmd = over pat-cmd = or over tend-cmd = or swap scold-near-cmd = or  and  or
     if  hewie-id send partner-interrupted  then ;
+: buttons-told ( -- )   \ (the touch buttons: what more she can do - as try-let-go and reads-pad? have it)
+    0  hewie-played? if  touch-can exit  then
+    held let-go-as  0< 0= if  set-down-sub = if  can-set-down  else  can-throw  then  or  else  drop  then
+    hewie-commandable state-flag?  fiona-occupied state-flag? 0= and if  can-command or  then
+    touch-can ;
 behaviour free
   on spawned ( -- )  self cam-player!
       -1 her-model !  -1 her-hit-who !  -1 her-shake-count !  her-creatures #creatures cells -1 fill  progress pr.vars $26 + c@ wear  2e 15e body-size
@@ -363,7 +368,9 @@ behaviour free
   on panic ( stage level -- )  cell>f her-panic-level f!  her-panic-stage ! ;
   on door-held ( room exit -- )  2drop  got-hold ;
   on door-refused ( room exit -- )  2drop  -1 her-move-done !  idle ;
-  on tick ( -- )   \ (a scene having her - Character_Disable - her frame waits: where the scene moves her
+  on tick ( -- )
+      buttons-told
+      \ (a scene having her - Character_Disable - her frame waits: where the scene moves her
       \ her place - Fiona_FollowAnim; her heading kept)
       self body? 0= if  exit  then
       panic-starting state-flag? if  exit  then   \ (her panic's start: the world held still - Progress_CharsThink skipped)

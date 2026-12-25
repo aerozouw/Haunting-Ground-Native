@@ -12,7 +12,7 @@
 \ The record is kept as the game goes: the time played here, the rest by their owners (facts.fs:
 \ panics, knock-outs; Hewie's counters, hewie/states.fs).
 IN: ending
-USING: engine game-state actors messages keys facts flag-names ps2-screen ;
+USING: touch engine game-state actors messages keys facts flag-names ps2-screen ;
 
 13 constant ending-layer   14 constant words-layer   \ (over everything: the picture, the words)
 $2E constant picture-group   \ (the texture cache's group for the ending's picture)
@@ -262,6 +262,9 @@ create pct-buf 8 allot
 : draw ( -- )
     ending-layer ui-clear  words-layer ui-clear
     stage @ playing = if  exit  then
+    stage @ done <> if   \ (the touch buttons; done: the save's own)
+        stage @ staff-roll = stage @ staff-fade = or if  no-buttons  else  act-button  then  touch-menu
+    then
     frame!  fit-pen
     ending-layer  0 0 screen-size  $000000FF ui-rect   \ (the world gone: black)
     stage @ staff-roll = stage @ staff-fade = or if
