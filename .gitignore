@@ -1,0 +1,20 @@
+# The game itself never goes in here: bring your own disc image
+*.iso
+*.ISO
+*.cvm
+*.CVM
+*.elf
+*.ELF
+*.irx
+*.IRX
+SLUS_*
+SLES_*
+baserom/
+library/
+# keys, builds
+*.keystore
+*.jks
+*.pem
+build/
+out/
+*.log
