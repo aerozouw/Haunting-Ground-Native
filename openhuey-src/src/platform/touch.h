@@ -19,6 +19,9 @@ void touch_event(const SDL_Event *e, Input *in);
 /* the fingers' held keys added to the pad's, and the stick */
 void touch_poll(Input *in, bool *held);
 void touch_draw(int w, int h);
+/* a tick begins (what the scripts told lasts by ticks: a slow or a waiting picture forgets nothing);
+ * paused: the game held, a menu up */
+void touch_ticked(int paused);
 /* a picture was put on the screen: what the rate shown is counted from */
 void touch_shown(void);
 

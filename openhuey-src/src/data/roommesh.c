@@ -1,5 +1,6 @@
 #include "roommesh.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -372,4 +373,209 @@ int roommesh_dynamic(const RoomMesh *m, Vec3 eye, Vec3 forward, MeshVertex *out,
         draw->count = nout - draw->first;
     }
     return m->ndyn;
+}
+
+/* ---- draws lying flat on others ---- */
+
+#define FLAT_APART 0.3f     /* room units: so near a plane is in it */
+#define FLAT_SHARED 0.5f    /* ... and overlapping by less than this is only touching */
+#define FLAT_CELL 128.0f
+#define FLAT_BUCKETS 4096
+#define FLAT_CELLS 48       /* a triangle over more cells than this is compared with all */
+#define FLAT_WORK 30000000  /* comparisons at most (a room far past any of the game's) */
+
+typedef struct FlatTri {
+    const MeshVertex *v;
+    int draw, axis;
+    float n[3], d, size, lo[2], hi[2];
+} FlatTri;
+typedef struct FlatIn { int tri, next; } FlatIn;
+
+/* the two coordinates left when looking along `axis` */
+static void flat_uv(const MeshVertex *v, int axis, float uv[2]) {
+    uv[0] = axis == 0 ? v->y : v->x;
+    uv[1] = axis == 2 ? v->y : v->z;
+}
+
+static int flat_take(FlatTri *t, const MeshVertex *v, int draw) {
+    float a[3] = {v[1].x - v[0].x, v[1].y - v[0].y, v[1].z - v[0].z}, b[3] = {v[2].x - v[0].x, v[2].y - v[0].y, v[2].z - v[0].z};
+    float n[3] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+    float len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]), most;
+    int k;
+
+    if (!(len > 1.0f)) {
+        return 0;
+    }
+    /* (a little more for the later axes: the same choice for every triangle of a plane at 45 degrees) */
+    most = fabsf(n[0]);
+    t->axis = 0;
+    for (k = 1; k < 3; k++) {
+        if (fabsf(n[k]) * (1.0f + 0.01f * (float)k) > most) {
+            most = fabsf(n[k]) * (1.0f + 0.01f * (float)k);
+            t->axis = k;
+        }
+    }
+    t->v = v;
+    t->draw = draw;
+    t->size = len;
+    for (k = 0; k < 3; k++) {
+        t->n[k] = n[k] / len;
+    }
+    t->d = t->n[0] * v[0].x + t->n[1] * v[0].y + t->n[2] * v[0].z;
+    for (k = 0; k < 3; k++) {
+        float uv[2];
+        int c;
+
+        flat_uv(&v[k], t->axis, uv);
+        for (c = 0; c < 2; c++) {
+            t->lo[c] = k == 0 || uv[c] < t->lo[c] ? uv[c] : t->lo[c];
+            t->hi[c] = k == 0 || uv[c] > t->hi[c] ? uv[c] : t->hi[c];
+        }
+    }
+    return 1;
+}
+
+/* whether a's edges leave a and b apart, seen along the axis */
+static int flat_apart(const FlatTri *a, const FlatTri *b) {
+    float p[3][2], q[3][2];
+    int i, k;
+
+    for (k = 0; k < 3; k++) {
+        flat_uv(&a->v[k], a->axis, p[k]);
+        flat_uv(&b->v[k], a->axis, q[k]);
+    }
+    for (i = 0; i < 3; i++) {
+        const float *e0 = p[i], *e1 = p[(i + 1) % 3];
+        float nx = e1[1] - e0[1], ny = e0[0] - e1[0], len = sqrtf(nx * nx + ny * ny);
+        float alo = 0, ahi = 0, blo = 0, bhi = 0;
+
+        if (len < 1e-4f) {
+            continue;
+        }
+        for (k = 0; k < 3; k++) {
+            float x = (p[k][0] * nx + p[k][1] * ny) / len, y = (q[k][0] * nx + q[k][1] * ny) / len;
+
+            alo = k == 0 || x < alo ? x : alo;
+            ahi = k == 0 || x > ahi ? x : ahi;
+            blo = k == 0 || y < blo ? y : blo;
+            bhi = k == 0 || y > bhi ? y : bhi;
+        }
+        if (fminf(ahi, bhi) - fmaxf(alo, blo) < FLAT_SHARED) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int flat_on(const FlatTri *a, const FlatTri *b) {
+    const FlatTri *big = a->size >= b->size ? a : b, *small = big == a ? b : a;
+    int k;
+
+    if (a->axis != b->axis || a->lo[0] > b->hi[0] || b->lo[0] > a->hi[0] || a->lo[1] > b->hi[1] || b->lo[1] > a->hi[1]) {
+        return 0;
+    }
+    for (k = 0; k < 3; k++) {
+        const MeshVertex *v = &small->v[k];
+
+        if (fabsf(big->n[0] * v->x + big->n[1] * v->y + big->n[2] * v->z - big->d) > FLAT_APART) {
+            return 0;
+        }
+    }
+    return !flat_apart(a, b) && !flat_apart(b, a);
+}
+
+static unsigned flat_bucket(int axis, int u, int v) {
+    return ((unsigned)u * 73856093u ^ (unsigned)v * 19349663u ^ (unsigned)axis * 83492791u) % FLAT_BUCKETS;
+}
+
+int roommesh_overlays(RoomMesh *m, int (*layer)(int part)) {
+    int n = 0, nbig = 0, nin = 0, most_in = 0, marked = 0, i, j, k, l, last = -1;
+    FlatTri *t = malloc((size_t)(m->nv / 3 + 1) * sizeof(*t));
+    int *big = malloc((size_t)(m->nv / 3 + 1) * sizeof(*big)), *first = malloc(FLAT_BUCKETS * sizeof(*first));
+    uint8_t *on = calloc((size_t)m->nd + 1, (size_t)m->nd + 1);   /* [i * nd + j]: draw i lies on draw j */
+    FlatIn *in = NULL;
+    long work = 0;
+
+    for (i = 0; t != NULL && i < m->nd; i++) {
+        m->d[i].over = 0;
+        for (k = m->d[i].first; layer(m->d[i].part) >= 0 && k + 3 <= m->d[i].first + m->d[i].count; k += 3) {
+            n += flat_take(&t[n], &m->v[k], i);
+        }
+    }
+    for (i = 0; first != NULL && i < FLAT_BUCKETS; i++) {
+        first[i] = -1;
+    }
+#define FLAT_PAIR(a, b) do { \
+        const FlatTri *x_ = &t[a], *y_ = &t[b]; \
+        int lx_ = layer(m->d[x_->draw].part), ly_ = layer(m->d[y_->draw].part); \
+        const FlatTri *over_ = lx_ > ly_ || (lx_ == ly_ && x_->draw > y_->draw) ? x_ : y_, *under_ = over_ == x_ ? y_ : x_; \
+        uint8_t *o_ = &on[(size_t)over_->draw * (size_t)m->nd + (size_t)under_->draw]; \
+        work++; \
+        if (x_->draw != y_->draw && !*o_) *o_ = (uint8_t)flat_on(x_, y_); \
+    } while (0)
+    for (i = 0; t != NULL && big != NULL && first != NULL && on != NULL && i < n && work < FLAT_WORK; i++) {
+        int u0 = (int)floorf(t[i].lo[0] / FLAT_CELL), u1 = (int)floorf(t[i].hi[0] / FLAT_CELL);
+        int v0 = (int)floorf(t[i].lo[1] / FLAT_CELL), v1 = (int)floorf(t[i].hi[1] / FLAT_CELL), u, v;
+
+        for (j = 0; j < nbig; j++) {
+            FLAT_PAIR(i, big[j]);
+        }
+        if ((float)(u1 - u0 + 1) * (float)(v1 - v0 + 1) > FLAT_CELLS) {
+            for (j = 0; j < i; j++) {
+                FLAT_PAIR(i, j);
+            }
+            big[nbig++] = i;
+            continue;
+        }
+        for (u = u0; u <= u1; u++) {
+            for (v = v0; v <= v1; v++) {
+                unsigned b = flat_bucket(t[i].axis, u, v);
+
+                for (j = first[b]; j >= 0; j = in[j].next) {
+                    FLAT_PAIR(i, in[j].tri);
+                }
+                if (nin == most_in) {
+                    int more = most_in > 0 ? most_in * 2 : 8192;
+                    FlatIn *bigger = realloc(in, (size_t)more * sizeof(*in));
+
+                    if (bigger == NULL) {
+                        continue;
+                    }
+                    in = bigger;
+                    most_in = more;
+                }
+                in[nin] = (FlatIn){i, first[b]};
+                first[b] = nin++;
+            }
+        }
+    }
+#undef FLAT_PAIR
+    /* each one deeper than the deepest it lies on, in the order they are drawn */
+    for (l = 0; on != NULL && l >= 0; l = last) {
+        int next = -1;
+
+        for (i = 0; i < m->nd; i++) {   /* (the next layer to be drawn) */
+            int at = layer(m->d[i].part);
+
+            next = at > last && (next < 0 || at < next) ? at : next;
+        }
+        for (i = 0; next >= 0 && i < m->nd; i++) {
+            if (layer(m->d[i].part) != next) {
+                continue;
+            }
+            for (j = 0; j < m->nd; j++) {
+                if (on[(size_t)i * (size_t)m->nd + (size_t)j] && m->d[j].over >= m->d[i].over && m->d[i].over < ROOMMESH_MOST_OVER) {
+                    m->d[i].over = (uint8_t)(m->d[j].over < ROOMMESH_MOST_OVER ? m->d[j].over + 1 : ROOMMESH_MOST_OVER);
+                }
+            }
+            marked += m->d[i].over > 0;
+        }
+        last = next;
+    }
+    free(t);
+    free(big);
+    free(first);
+    free(on);
+    free(in);
+    return marked;
 }

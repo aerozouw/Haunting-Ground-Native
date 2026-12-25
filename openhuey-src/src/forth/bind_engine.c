@@ -21,6 +21,7 @@
 #include "../game/props.h"
 #include "../render/post.h"
 #include "../platform/snddrv.h"
+#include "../platform/touch.h"
 #include "../platform/sound.h"
 #include "../platform/movie.h"
 #include "../platform/readahead.h"
@@ -3637,6 +3638,7 @@ void engine_tick(Engine *e) {
     int i;
 
     e->ticks++;
+    touch_ticked(e->paused);
     movie_update();
     {   /* (the pad's rumble stops while the game is paused: a menu up) */
         static int was_paused;
@@ -4356,5 +4358,8 @@ void bind_engine(Forth *f) {
     field(f, "gfx.room-bloom", offsetof(RenderSettings, room_bloom));
     field(f, "gfx.game-font", offsetof(RenderSettings, game_font));
     field(f, "gfx.fullscreen", offsetof(RenderSettings, fullscreen));
+    field(f, "gfx.fxaa", offsetof(RenderSettings, fxaa));
+    field(f, "gfx.sharpen", offsetof(RenderSettings, sharpen));
+    field(f, "gfx.sharp-textures", offsetof(RenderSettings, sharp_tex));
     forth_set_current(f, saved);
 }

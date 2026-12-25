@@ -38,6 +38,10 @@ typedef struct RenderSettings {
     float scale;             /* render resolution relative to the window: 0.5 .. 2 */
     int32_t aspect;          /* 0: fill the window (wider screens see more), 1: the original 4:3 */
     float anisotropy;        /* texture filtering: 1 .. 16 */
+    int32_t fxaa;            /* edges smoothed on the finished picture (cheaper than msaa) */
+    float sharpen;           /* 0 off .. 1: the finished picture sharpened; drawn below the window's size
+                              * (scale < 1), brought up to it by Qualcomm's SGSR instead of smoothly */
+    int32_t sharp_tex;       /* textures (and the 2D's pictures) drawn larger than they are: bicubic, crisp */
     int32_t ssao;            /* ambient occlusion */
     float ssao_radius;       /* room units */
     float ssao_strength;     /* 0 .. 1 */

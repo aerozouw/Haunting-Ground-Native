@@ -25,12 +25,15 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -320,6 +323,7 @@ public class MainActivity extends Activity {
         smooth.setChecked(smooth());
         smooth.setOnCheckedChangeListener((v, on) -> settings().edit().putBoolean("smooth", on).apply());
         list.addView(smooth);
+        graphics(list);
         Button tour = new Button(this);
         tour.setText("Cek semua cutscene (beberapa menit)");
         tour.setEnabled(iso != null);
@@ -350,6 +354,92 @@ public class MainActivity extends Activity {
                     Toast.makeText(this, "Log disalin", Toast.LENGTH_SHORT).show();
                 })
                 .show();
+    }
+
+    /* ---- the picture: the game's own settings file (scripts/graphics.fs writes and reads the same) ---- */
+
+    private static final float[] SCALES = {0.5f, 0.67f, 0.75f, 0.85f, 1.0f}, TEXTURES = {1, 2, 4, 8, 16}, SHARP = {0, 0.35f, 0.65f, 1.0f};
+    private static final float SSAA = 1.5f;
+
+    private void graphics(LinearLayout list) {
+        final Graphics g = new Graphics(new File(getExternalFilesDir(null), "user/graphics.fs"));
+        TextView head = new TextView(this);
+        head.setText("Grafis");
+        head.setTextSize(18);
+        head.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
+        head.setPadding(0, dp(12), 0, dp(2));
+        list.addView(head);
+        final Spinner[] size = new Spinner[1], edges = new Spinner[1];
+        size[0] = choice(list, "Resolusi gambar", new String[] {"50%", "67%", "75%", "85%", "100%"}, nearest(SCALES, Math.min(1.0f, g.get("scale", 1.0f))), i -> {
+            boolean ssaa = edges[0].getSelectedItemPosition() == 2;   /* (the picture larger than the screen: one or the other) */
+            if (ssaa && i == SCALES.length - 1) {
+                return;   /* (put there by SSAA's choice) */
+            }
+            g.set("scale", SCALES[i]);
+            if (ssaa) {
+                edges[0].setSelection(0);
+            }
+        });
+        edges[0] = choice(list, "Penghalus tepi", new String[] {"Mati", "FXAA (ringan)", "SSAA 1,5x (berat)"},
+                g.get("scale", 1.0f) > 1.0f ? 2 : g.get("fxaa", 0) != 0 ? 1 : 0, i -> {
+            g.set("fxaa", i == 1);
+            g.set("scale", i == 2 ? SSAA : SCALES[size[0].getSelectedItemPosition()]);
+            if (i == 2) {
+                size[0].setSelection(SCALES.length - 1);
+            }
+        });
+        choice(list, "Anisotropic filtering", new String[] {"Mati", "2x", "4x", "8x", "16x"}, nearest(TEXTURES, g.get("anisotropy", 4)),
+                i -> g.set("anisotropy", TEXTURES[i]));
+        choice(list, "Penajaman", new String[] {"Mati", "Ringan", "Sedang", "Kuat"}, nearest(SHARP, g.get("sharpen", 0)), i -> g.set("sharpen", SHARP[i]));
+        CheckBox textures = new CheckBox(this);
+        textures.setText("Tekstur dan foto tajam");
+        textures.setTextSize(16);
+        textures.setChecked(g.get("sharp-textures", 1) != 0);
+        textures.setOnCheckedChangeListener((v, on) -> g.set("sharp-textures", on));
+        list.addView(textures);
+        TextView about = new TextView(this);
+        about.setText("Di bawah 100%, Penajaman sekaligus memperbesar gambar ke ukuran layar (Snapdragon GSR). "
+                + "Kalau fps turun, coba 75% dengan Penajaman Sedang. Berlaku saat game dibuka lagi.");
+        about.setTextSize(13);
+        about.setPadding(0, 0, 0, dp(12));
+        list.addView(about);
+    }
+
+    private static int nearest(float[] of, float x) {
+        int best = 0;
+        for (int i = 1; i < of.length; i++) {
+            best = Math.abs(of[i] - x) < Math.abs(of[best] - x) ? i : best;
+        }
+        return best;
+    }
+
+    private interface Chosen { void at(int i); }
+
+    private Spinner choice(LinearLayout list, String what, String[] names, int now, Chosen then) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView t = new TextView(this);
+        t.setText(what);
+        t.setTextSize(16);
+        row.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        Spinner s = new Spinner(this);
+        ArrayAdapter<String> a = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, names);
+        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        s.setAdapter(a);
+        s.setSelection(now, false);
+        s.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            private int last = now;
+            @Override public void onItemSelected(AdapterView<?> p, View v, int i, long id) {
+                if (i != last) {   /* (told of the first one too: nothing chosen yet) */
+                    last = i;
+                    then.at(i);
+                }
+            }
+            @Override public void onNothingSelected(AdapterView<?> p) { }
+        });
+        row.addView(s, new LinearLayout.LayoutParams(dp(200), dp(48)));
+        list.addView(row);
+        return s;
     }
 
     private SharedPreferences settings() {

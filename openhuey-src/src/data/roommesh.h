@@ -52,6 +52,7 @@ typedef struct MeshDraw {
     uint8_t lit;           /* lit by the scene's light (characters, mods' props), not by its vertex colours alone */
     uint8_t mask;          /* marks the bloom mask (part 2) instead of drawing colour */
     uint8_t character;     /* a character's: no character's shadow falls on it, nor ambient occlusion (a mod's prop: lit, not this) */
+    uint8_t over;          /* lies in the very plane of draws made before it, this many deep (roommesh_overlays) */
 } MeshDraw;
 
 /* a batch rebuilt every frame: its strip in its own space, and how it moves */
@@ -90,5 +91,11 @@ int roommesh_build(RoomMesh *m, const uint8_t *sec, size_t size);
  * section 8); 0 if it is malformed */
 int roommesh_build_list(RoomMesh *m, const uint8_t *p, const uint8_t *end, int part);
 void roommesh_free(RoomMesh *m);
+/* finds the draws that lie flat on others drawn before them (a rug on its floor, a path on its
+ * grass) and marks each with how many lie under it (MeshDraw.over, ROOMMESH_MOST_OVER at most): the
+ * PS2 gave both the same depth, the later one then shows; a GPU that reckons depth by triangle and
+ * by tile needs them told apart. layer(part): when a part is drawn (-1 never). The number marked */
+#define ROOMMESH_MOST_OVER 4
+int roommesh_overlays(RoomMesh *m, int (*layer)(int part));
 
 #endif

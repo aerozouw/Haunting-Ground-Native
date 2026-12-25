@@ -64,8 +64,8 @@ static const struct { int icon; float x, y; SDL_Scancode key; } kCommands[4] = {
     {ICON_SCOLD, -1.0f, 0.0f, SDL_SCANCODE_J},
 };
 
-/* what was told last, and for how many pictures yet it counts (a tick is two at 60 a second) */
-#define TOLD 6
+/* what was told last, and for how many ticks yet it counts */
+#define TOLD 4
 typedef struct Told { int what, left; } Told;
 static Told sMenu, sNear, sCan;
 static int sScene;
@@ -79,7 +79,22 @@ void touch_near(int what) { tell(&sNear, what); }
 void touch_can(int bits) { tell(&sCan, bits); }
 void touch_scene(int scene) { sScene = scene; }
 
-static int where(void) { return sMenu.left > 0 ? IN_MENU : sScene != SCENE_NONE ? IN_SCENE : IN_PLAY; }
+/* the game held for this many ticks with no screen saying what it reads: some menu is up, and a
+ * list's buttons (the arrows, yes, back) are what it can need - hers do nothing there */
+#define HELD 5
+static int sHeld;
+static int untold(void) { return sHeld >= HELD && sMenu.left <= 0; }
+static int menu_bits(void) { return untold() ? MENU_OK | MENU_BACK | MENU_ARROWS : sMenu.what; }
+
+static void forget(Told *t) { t->left -= t->left > 0; }
+void touch_ticked(int paused) {
+    forget(&sMenu);
+    forget(&sNear);
+    forget(&sCan);
+    sHeld = paused && sMenu.left <= 0 ? sHeld + (sHeld < HELD) : 0;
+}
+
+static int where(void) { return sMenu.left > 0 || untold() ? IN_MENU : sScene != SCENE_NONE ? IN_SCENE : IN_PLAY; }
 
 static bool there(const TouchButton *b) {
     const int in = where();
@@ -90,7 +105,7 @@ static bool there(const TouchButton *b) {
     if (in == IN_PLAY && sCan.left <= 0) {
         return b->needs != CAN_SET_DOWN;   /* (not told: all, the triangle once) */
     }
-    return b->needs == 0 || (b->needs & (in == IN_MENU ? sMenu.what : sCan.what)) != 0;
+    return b->needs == 0 || (b->needs & (in == IN_MENU ? menu_bits() : sCan.what)) != 0;
 }
 
 bool touch_shows(SDL_Scancode key) {
@@ -104,7 +119,7 @@ bool touch_shows(SDL_Scancode key) {
     return false;
 }
 
-void touch_forget(void) { sMenu.left = sNear.left = sCan.left = 0; }
+void touch_forget(void) { sHeld = sMenu.left = sNear.left = sCan.left = 0; }
 
 static int icon_of(const TouchButton *b) {
     static const int kNear[] = {ICON_HAND, ICON_HAND, ICON_LOOK, ICON_HIDE, ICON_DOOR, ICON_LADDER};
@@ -361,7 +376,6 @@ static void button(int which, float x, float y, float r, int down, int lit, uint
 #undef FAINT
 }
 
-static void forget(Told *t) { t->left -= t->left > 0; }
 
 void touch_draw(int w, int h) {
     const float u = (float)h, scale = u >= 900.0f ? 3.0f : 2.0f;
@@ -376,9 +390,6 @@ void touch_draw(int w, int h) {
         render_text(((float)w - render_text_width(small, n)) / 2.0f, render_line_height(small), small, 0xFFFFFF90, sRate, n);
     }
     if (!sSeen || h <= 0) {
-        forget(&sMenu);
-        forget(&sNear);
-        forget(&sCan);
         return;
     }
     render_blend_2d(0, 0);
@@ -426,7 +437,4 @@ void touch_draw(int w, int h) {
         }
     }
     render_end();
-    forget(&sMenu);
-    forget(&sNear);
-    forget(&sCan);
 }

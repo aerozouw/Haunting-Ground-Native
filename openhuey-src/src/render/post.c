@@ -1076,6 +1076,173 @@ void post_split(void) {
     glViewport(0, 0, T.w, T.h);
 }
 
+/* ---- the finished picture's own passes: edges smoothed (FXAA), then sharpened, or - drawn below
+ * the window's size - brought up to it. Without them the composite goes straight to the window ---- */
+
+/* FXAA, after Timothy Lottes' description (NVIDIA, 2009), written for this: the edge's way from the
+ * luma round the pixel, blended along it */
+static const char *kFxaaFs =
+    "#version 460 core\n"
+    "in vec2 v_uv;\n"
+    "layout(binding = 0) uniform sampler2D u_src;\n"
+    "out vec4 o_color;\n"
+    "float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\n"
+    "void main() {\n"
+    "    vec2 px = 1.0 / vec2(textureSize(u_src, 0));\n"
+    "    vec3 m = textureLod(u_src, v_uv, 0.0).rgb;\n"
+    "    float lm = luma(m);\n"
+    "    float nw = luma(textureLod(u_src, v_uv + vec2(-0.5, -0.5) * px, 0.0).rgb);\n"
+    "    float ne = luma(textureLod(u_src, v_uv + vec2(0.5, -0.5) * px, 0.0).rgb);\n"
+    "    float sw = luma(textureLod(u_src, v_uv + vec2(-0.5, 0.5) * px, 0.0).rgb);\n"
+    "    float se = luma(textureLod(u_src, v_uv + vec2(0.5, 0.5) * px, 0.0).rgb);\n"
+    "    float lo = min(lm, min(min(nw, ne), min(sw, se))), hi = max(lm, max(max(nw, ne), max(sw, se)));\n"
+    "    if (hi - lo < max(0.02, hi * 0.1)) {\n"
+    "        o_color = vec4(m, 1.0);\n"
+    "        return;\n"
+    "    }\n"
+    "    vec2 dir = vec2(-((nw + ne) - (sw + se)), (nw + sw) - (ne + se));\n"
+    "    float soft = max((nw + ne + sw + se) * 0.03125, 1.0 / 128.0);\n"
+    "    dir = clamp(dir / (min(abs(dir.x), abs(dir.y)) + soft), vec2(-8.0), vec2(8.0)) * px;\n"
+    "    vec3 a = 0.5 * (textureLod(u_src, v_uv - dir / 6.0, 0.0).rgb + textureLod(u_src, v_uv + dir / 6.0, 0.0).rgb);\n"
+    "    vec3 b = 0.5 * a + 0.25 * (textureLod(u_src, v_uv - dir * 0.5, 0.0).rgb + textureLod(u_src, v_uv + dir * 0.5, 0.0).rgb);\n"
+    "    float lb = luma(b);\n"
+    "    o_color = vec4(lb < lo || lb > hi ? a : b, 1.0);\n"
+    "}\n";
+
+/* sharpened at its own size: each pixel pushed from its four neighbours, less where they differ
+ * much already, never past them (no halos) */
+static const char *kSharpenFs =
+    "#version 460 core\n"
+    "in vec2 v_uv;\n"
+    "layout(binding = 0) uniform sampler2D u_src;\n"
+    "layout(location = 0) uniform float u_sharpen;\n"
+    "out vec4 o_color;\n"
+    "void main() {\n"
+    "    vec2 px = 1.0 / vec2(textureSize(u_src, 0));\n"
+    "    vec3 m = textureLod(u_src, v_uv, 0.0).rgb;\n"
+    "    vec3 n = textureLod(u_src, v_uv - vec2(0.0, px.y), 0.0).rgb, s = textureLod(u_src, v_uv + vec2(0.0, px.y), 0.0).rgb;\n"
+    "    vec3 w = textureLod(u_src, v_uv - vec2(px.x, 0.0), 0.0).rgb, e = textureLod(u_src, v_uv + vec2(px.x, 0.0), 0.0).rgb;\n"
+    "    vec3 lo = min(m, min(min(n, s), min(w, e))), hi = max(m, max(max(n, s), max(w, e)));\n"
+    "    vec3 room = sqrt(clamp(min(lo, 1.0 - hi) / max(hi, 1e-3), 0.0, 1.0));\n"
+    "    vec3 k = -room * u_sharpen * 0.2;\n"
+    "    vec3 c = (m + (n + s + w + e) * k) / (1.0 + 4.0 * k);\n"
+    "    vec3 over = (hi - lo) * 0.25;\n"
+    "    o_color = vec4(clamp(c, max(lo - over, 0.0), min(hi + over, 1.0)), 1.0);\n"
+    "}\n";
+
+/* Snapdragon Game Super Resolution 1, the mobile shader (github.com/SnapdragonStudios/snapdragon-gsr),
+ * as it came but for the names, the mode (RGBA) and the sharpness given by u_sharpness.
+ *
+ * Copyright (c) 2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * SPDX-License-Identifier: BSD-3-Clause   (the text: licenses/snapdragon-gsr.txt) */
+static const char *kGsrFs =
+    "#version 460 core\n"
+    "in vec2 v_uv;\n"
+    "layout(binding = 0) uniform sampler2D u_src;\n"
+    "layout(location = 0) uniform vec4 u_view;\n"       /* 1 / the picture's size, its size */
+    "layout(location = 1) uniform float u_sharpness;\n"
+    "out vec4 o_color;\n"
+    "float lanczos2(float x) {\n"
+    "    float a = x - 4.0, b = x * a - a;\n"
+    "    a *= a;\n"
+    "    return b * a;\n"
+    "}\n"
+    "vec2 weight(float dx, float dy, float c, float d) {\n"
+    "    float w = lanczos2((dx * dx + dy * dy) * 0.55 + clamp(abs(c) * d, 0.0, 1.0));\n"
+    "    return vec2(w, w * c);\n"
+    "}\n"
+    "void main() {\n"
+    "    vec4 color = vec4(textureLod(u_src, v_uv, 0.0).rgb, 1.0);\n"
+    "    vec2 at = v_uv * u_view.zw + vec2(-0.5, 0.5), whole = floor(at), coord = whole * u_view.xy, pl = at - whole;\n"
+    "    vec4 left = textureGather(u_src, coord, 1);\n"
+    "    float vote = abs(left.z - left.y) + abs(color.g - left.y) + abs(color.g - left.z);\n"
+    "    if (vote > 8.0 / 255.0) {\n"
+    "        coord.x += u_view.x;\n"
+    "        vec4 right = textureGather(u_src, coord + vec2(u_view.x, 0.0), 1), up_down;\n"
+    "        up_down.xy = textureGather(u_src, coord + vec2(0.0, -u_view.y), 1).wz;\n"
+    "        up_down.zw = textureGather(u_src, coord + vec2(0.0, u_view.y), 1).yx;\n"
+    "        float mean = (left.y + left.z + right.x + right.w) * 0.25;\n"
+    "        left -= mean;\n"
+    "        right -= mean;\n"
+    "        up_down -= mean;\n"
+    "        float middle = color.g - mean;\n"
+    "        float d = 2.181818 / max(dot(abs(left) + abs(right) + abs(up_down), vec4(1.0)), 1e-5);\n"
+    "        vec2 w = weight(pl.x, pl.y + 1.0, up_down.x, d);\n"
+    "        w += weight(pl.x - 1.0, pl.y + 1.0, up_down.y, d);\n"
+    "        w += weight(pl.x - 1.0, pl.y - 2.0, up_down.z, d);\n"
+    "        w += weight(pl.x, pl.y - 2.0, up_down.w, d);\n"
+    "        w += weight(pl.x + 1.0, pl.y - 1.0, left.x, d);\n"
+    "        w += weight(pl.x, pl.y - 1.0, left.y, d);\n"
+    "        w += weight(pl.x, pl.y, left.z, d);\n"
+    "        w += weight(pl.x + 1.0, pl.y, left.w, d);\n"
+    "        w += weight(pl.x - 1.0, pl.y - 1.0, right.x, d);\n"
+    "        w += weight(pl.x - 2.0, pl.y - 1.0, right.y, d);\n"
+    "        w += weight(pl.x - 2.0, pl.y, right.z, d);\n"
+    "        w += weight(pl.x - 1.0, pl.y, right.w, d);\n"
+    "        float y = w.y / w.x;\n"
+    "        float most = max(max(left.y, left.z), max(right.x, right.w)), least = min(min(left.y, left.z), min(right.x, right.w));\n"
+    "        y = clamp(u_sharpness * y, least, most);\n"
+    "        color.rgb = clamp(color.rgb + clamp(y - middle, -23.0 / 255.0, 23.0 / 255.0), 0.0, 1.0);\n"
+    "    }\n"
+    "    o_color = color;\n"
+    "}\n";
+static GLuint sFxaaProg, sSharpenProg, sGsrProg;
+static struct { GLuint tex[2], fbo[2]; int w, h; } sOut;   /* (display values) */
+
+static int out_ready(int w, int h) {
+    int i;
+
+    if (sFxaaProg == 0) {
+        sFxaaProg = gl_program(kFullscreenVs, kFxaaFs, "fxaa");
+        sSharpenProg = gl_program(kFullscreenVs, kSharpenFs, "sharpen");
+        sGsrProg = gl_program(kFullscreenVs, kGsrFs, "gsr");
+    }
+    if (sOut.w != w || sOut.h != h) {
+        for (i = 0; i < 2; i++) {
+            if (sOut.tex[i] != 0) {
+                glDeleteFramebuffers(1, &sOut.fbo[i]);
+                glDeleteTextures(1, &sOut.tex[i]);
+            }
+            sOut.tex[i] = texture2d(GL_RGBA8, w, h);
+            sOut.fbo[i] = framebuffer(sOut.tex[i], 0);
+        }
+        sOut.w = w;
+        sOut.h = h;
+    }
+    return sFxaaProg != 0 && sSharpenProg != 0;
+}
+
+/* the composite in sOut 0 onto the window's rectangle, through the passes asked for */
+static void out_finish(const RenderSettings *s, int x, int y, int w, int h) {
+    float sharpen = s->sharpen < 0.0f ? 0.0f : s->sharpen > 1.0f ? 1.0f : s->sharpen;
+    int from = 0, up = sOut.w < w && sharpen > 0.0f && sGsrProg != 0;   /* (OpenGL 3.3 without textureGather: sharpened only) */
+    GLuint last = up ? sGsrProg : sSharpenProg;
+
+    if (s->fxaa) {
+        bind(0, sOut.tex[0], sLinear);
+        if (sharpen <= 0.0f) {   /* (the last one) */
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glViewport(x, y, w, h);
+            glUseProgram(sFxaaProg);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            return;
+        }
+        fullscreen(sOut.fbo[1], sOut.w, sOut.h, sFxaaProg);
+        from = 1;
+    }
+    if (up) {
+        glProgramUniform4f(sGsrProg, 0, 1.0f / (float)sOut.w, 1.0f / (float)sOut.h, (float)sOut.w, (float)sOut.h);
+        glProgramUniform1f(sGsrProg, 1, 1.0f + sharpen);
+    } else {
+        glProgramUniform1f(sSharpenProg, 0, sharpen);
+    }
+    bind(0, sOut.tex[from], sLinear);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(x, y, w, h);
+    glUseProgram(last);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+}
+
 void post_finish(const PostCamera *cam, const RenderSettings *s, int x, int y, int w, int h, float time) {
     const float *P = cam->proj.m;
     const RoomLook *l = &gRoomLook;
@@ -1085,6 +1252,8 @@ void post_finish(const PostCamera *cam, const RenderSettings *s, int x, int y, i
     float bloom_rgb[3] = {l->bloom[0] * k + sBloomAdd[0], l->bloom[1] * k + sBloomAdd[1], l->bloom[2] * k + sBloomAdd[2]};
     int want_soft = dof || (tint && (l->tint_glow[3] != 0.0f || l->tint_contrast[3] != 0.0f));
     int want_glow = bloom_rgb[0] != 0.0f || bloom_rgb[1] != 0.0f || bloom_rgb[2] != 0.0f;
+    /* (above the window's size the composite brings it down: these at the window's; below, at the picture's) */
+    int passes = (s->fxaa || s->sharpen > 0.0f) && s->debug == 0 && out_ready(T.w < w ? T.w : w, T.h < h ? T.h : h);
     int i;
 
     if (T.ms_fbo != 0) {   /* the samples averaged into the textures: colour, mask, depth */
@@ -1168,8 +1337,12 @@ void post_finish(const PostCamera *cam, const RenderSettings *s, int x, int y, i
         glDisable(GL_BLEND);
     }
 
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glViewport(x, y, w, h);
+    glBindFramebuffer(GL_FRAMEBUFFER, passes ? sOut.fbo[0] : 0);
+    if (passes) {
+        glViewport(0, 0, sOut.w, sOut.h);
+    } else {
+        glViewport(x, y, w, h);
+    }
     glProgramUniform4f(sCompositeProg, 0, P[0], P[5], P[10], P[14]);
     glProgramUniform1f(sCompositeProg, 1, s->ssao ? s->ssao_strength : 0.0f);
     glProgramUniform3f(sCompositeProg, 2, powf(s->fog_color.x, 2.2f), powf(s->fog_color.y, 2.2f),
@@ -1220,6 +1393,9 @@ void post_finish(const PostCamera *cam, const RenderSettings *s, int x, int y, i
     glProgramUniform4f(sCompositeProg, 19, bloom_rgb[0], bloom_rgb[1], bloom_rgb[2], 1.0f);   /* (the room's and the effects') */
     glUseProgram(sCompositeProg);
     glDrawArrays(GL_TRIANGLES, 0, 3);
+    if (passes) {
+        out_finish(s, x, y, w, h);
+    }
     panic_screens(x, y, w, h);
     trail(x, y, w, h);
     for (i = 0; i < 10; i++) {

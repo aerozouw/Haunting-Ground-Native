@@ -23,7 +23,7 @@ RenderSettings gRender = {
     .rim = 0.2f,
     .room_fog = 1, .room_tint = 1, .room_bloom = 1, .room_dof = 1, .game_font = 1,
     .room_lights = 1, .character_light = 1.0f, .ps2_lighting = 2, .shadow_maps = 1, .shadow_strength = 0.7f,
-    .shadow_soft = 1,
+    .shadow_soft = 1, .sharp_tex = 1,
 };
 
 RoomLook gRoomLook;
@@ -73,7 +73,7 @@ enum { U_MVP, U_USE_TEX, U_SOLID_TEX, U_LIT, U_COVERAGE, U_LIGHT_DIR, U_LIGHT_CO
        U_SHADOW_INFO = 35, U_SHADOW_STRENGTH = 47, U_RECEIVE = 59, U_CHAR_LIGHT = 60, U_ALPHA = 61,
        U_REJECT = 62, U_UNFOGGED = 63, U_SHADOW_LIGHT = 64, U_NBLOCKERS = 76, U_BLOCKER = 77,   /* (12 shadows, 16 blockers) */
        U_PS2 = 180, U_PDIR = 181, U_PFALL = 184, U_SHADOW_SOFT = 187, U_SKIN = 188, U_NBONES = 189, U_CHARACTER = 190, U_PLACED = 191,
-       U_PLACE = 192 };   /* (arrays: a location an element) */
+       U_PLACE = 192, U_SHARP_TEX = 196 };   /* (arrays: a location an element) */
 
 /* the PS2's lighting (gfx.ps2-lighting; src/game/model.c light_rgba): each light one direction
  * (from the model's root to it; w: -dir.L), a falloff along it, its colour; the ambient; the sum
@@ -128,6 +128,28 @@ enum { U_MVP, U_USE_TEX, U_SOLID_TEX, U_LIT, U_COVERAGE, U_LIGHT_DIR, U_LIGHT_CO
     "    n = len > 0.0 ? sn / len : vec3(0.0);\n" \
     "}\n"
 
+/* a texture drawn larger than it is (the PS2's are small, the screen isn't): bicubic, a little
+ * crisper than Catmull-Rom (a = -0.7), by five bilinear samples; as it was where it isn't magnified.
+ * `box`: the part of the texture meant (lo, hi), nothing sampled past it */
+#define SHARP_GLSL \
+    "vec4 sharper(sampler2D t, vec2 st, vec4 as_is, vec4 box) {\n" \
+    "    vec2 size = vec2(textureSize(t, 0)), p = st * size, dx = dFdx(p), dy = dFdy(p);\n" \
+    "    float k = 1.0 - smoothstep(0.3, 1.0, max(dot(dx, dx), dot(dy, dy)));\n" \
+    "    if (!(k > 0.0)) return as_is;\n" \
+    "    const float a = -0.7;\n" \
+    "    vec2 c = floor(p - 0.5) + 0.5, f = p - c;\n" \
+    "    vec2 w0 = a * f * (1.0 + f * (f - 2.0)), w3 = a * f * f * (f - 1.0) * -1.0;\n" \
+    "    vec2 w2 = f * (-a + f * (2.0 * a + 3.0 - (a + 2.0) * f)), w1 = 1.0 - w0 - w2 - w3, w12 = w1 + w2;\n" \
+    "    vec2 lo = clamp((c - 1.0) / size, box.xy, box.zw), hi = clamp((c + 2.0) / size, box.xy, box.zw);\n" \
+    "    vec2 mid = clamp((c + w2 / w12) / size, box.xy, box.zw);\n" \
+    "    vec4 s = textureLod(t, vec2(mid.x, lo.y), 0.0) * (w12.x * w0.y) + textureLod(t, vec2(lo.x, mid.y), 0.0) * (w0.x * w12.y) +\n" \
+    "             textureLod(t, mid, 0.0) * (w12.x * w12.y) + textureLod(t, vec2(hi.x, mid.y), 0.0) * (w3.x * w12.y) +\n" \
+    "             textureLod(t, vec2(mid.x, hi.y), 0.0) * (w12.x * w3.y);\n" \
+    "    s /= w12.x * w12.y + w12.x * (w0.y + w3.y) + w12.y * (w0.x + w3.x);\n" \
+    "    return mix(as_is, clamp(s, as_is * 0.4, as_is * 1.7 + 0.01), k);\n" \
+    "}\n"
+#define ANYWHERE "vec4(-1e9, -1e9, 1e9, 1e9)"
+
 static const char *kMeshVs =
     "#version 460 core\n"
     "layout(location = 0) in vec3 a_pos;\n"
@@ -178,6 +200,79 @@ static const char *kMeshVs =
     "    v_ps2 = u_lit != 0 && u_room_lit != 0 && u_ps2 == 1 ? floor(ps2_light(normal, pos)) / 128.0 : vec3(1.0);\n"
     "}\n";
 
+/* the characters' shadows as they fall on a point of the room: what its colour is times.
+ * The lights' blockers (room.c room_blocked, the original's Shadow_BlockerVolumes): shadow i's
+ * light shaded from p by one - p behind a quad facing away from it, in the pyramid from the light
+ * through it, before its far end (the corners each the reach on). The shadows: PCF over a disc of
+ * 16 samples (the low-power look: 4), sharp by the caster, softer the further it falls - the
+ * penumbra a lamp's size gives -; darkening by the strength as it looks on screen, not in linear
+ * values; where there is nothing to darken the samples and the blockers, the costly part, not looked at */
+#define RECEIVED_GLSL \
+    "layout(location = 22) uniform int u_nshadows;\n" \
+    "layout(location = 23) uniform mat4 u_shadow_vp[12];\n" \
+    "layout(location = 35) uniform vec4 u_shadow_info[12];\n" \
+    "layout(location = 47) uniform float u_shadow_strength[12];\n" \
+    "layout(binding = 1) uniform sampler2DArrayShadow u_shadow;\n" \
+    "layout(location = 64) uniform vec4 u_shadow_light[12];\n" \
+    "layout(location = 76) uniform int u_nblockers;\n" \
+    "layout(location = 77) uniform vec3 u_blocker[96];\n" \
+    "layout(location = 187) uniform int u_shadow_soft;\n" \
+    "bool blocked(int i, vec3 p) {\n" \
+    "    vec3 lp = u_shadow_light[i].xyz;\n" \
+    "    float len = u_shadow_light[i].w;\n" \
+    "    if (!(len > 0.0)) return false;\n" \
+    "    for (int b = 0; b < 16; b++) {\n" \
+    "        if (b >= u_nblockers) break;\n" \
+    "        vec3 q[4] = vec3[4](u_blocker[b * 6], u_blocker[b * 6 + 1], u_blocker[b * 6 + 3], u_blocker[b * 6 + 2]);\n" \
+    "        vec3 n = u_blocker[b * 6 + 4];\n" \
+    "        if (!(dot(lp - u_blocker[b * 6 + 5], n) < 0.0) || !(dot(p - q[0], n) > 0.0)) continue;\n" \
+    "        vec3 mid = 0.25 * (q[0] + q[1] + q[2] + q[3]);\n" \
+    "        bool inside = true;\n" \
+    "        for (int k = 0; k < 4; k++) {\n" \
+    "            vec3 sn = cross(q[k] - lp, q[(k + 1) & 3] - lp);\n" \
+    "            if (dot(sn, p - lp) * dot(sn, mid - lp) < 0.0) inside = false;\n" \
+    "        }\n" \
+    "        if (!inside) continue;\n" \
+    "        vec3 f0 = q[0] + normalize(q[0] - lp) * len, f1 = q[1] + normalize(q[1] - lp) * len;\n" \
+    "        vec3 f2 = q[2] + normalize(q[2] - lp) * len, f3 = q[3] + normalize(q[3] - lp) * len;\n" \
+    "        vec3 fn = cross(f2 - f0, f3 - f1);\n" \
+    "        vec3 fm = 0.25 * (f0 + f1 + f2 + f3);\n" \
+    "        if (dot(fn, p - fm) * dot(fn, lp - fm) >= 0.0) return true;\n" \
+    "    }\n" \
+    "    return false;\n" \
+    "}\n" \
+    "float received(vec3 p) {\n" \
+    "    float shade = 1.0;\n" \
+    "    vec2 texel = 1.0 / vec2(textureSize(u_shadow, 0).xy);\n" \
+    "    const vec2 disc[16] = vec2[16](vec2(-0.94, -0.40), vec2(0.95, -0.77), vec2(-0.09, -0.93), vec2(0.34, 0.29),\n" \
+    "        vec2(-0.92, 0.46), vec2(-0.82, 0.15), vec2(-0.38, 0.28), vec2(-0.26, 0.98), vec2(0.97, 0.32),\n" \
+    "        vec2(0.79, -0.24), vec2(-0.49, -0.75), vec2(0.20, 0.79), vec2(0.65, 0.68), vec2(0.21, -0.20),\n" \
+    "        vec2(0.44, -0.94), vec2(-0.19, -0.37));\n" \
+    "    for (int i = 0; i < 12; i++) {\n" \
+    "        if (i >= u_nshadows) break;\n" \
+    "        vec4 lp = u_shadow_vp[i] * vec4(p, 1.0);\n" \
+    "        if (lp.w <= 0.0) continue;\n" \
+    "        vec3 q = lp.xyz / lp.w * 0.5 + 0.5;\n" \
+    "        if (any(lessThan(q, vec3(0.0))) || any(greaterThan(q, vec3(1.0)))) continue;\n" \
+    "        float far = length(p - u_shadow_info[i].xyz) / u_shadow_info[i].w;\n" \
+    "        float fade = 1.0 - smoothstep(1.0, 5.0, far);\n" \
+    "        if (!(fade > 0.0) || !(u_shadow_strength[i] > 0.0) || blocked(i, p)) continue;\n" \
+    "        float spread = mix(1.0, 5.0, smoothstep(0.5, 3.0, far));\n" \
+    "        float lit = 0.0;\n" \
+    "        if (u_shadow_soft != 0) {\n" \
+    "            for (int k = 0; k < 16; k++)\n" \
+    "                lit += texture(u_shadow, vec4(q.xy + disc[k] * spread * texel, float(i), q.z - 0.0005));\n" \
+    "            lit /= 16.0;\n" \
+    "        } else {\n" \
+    "            for (int k = 0; k < 4; k++)\n" \
+    "                lit += texture(u_shadow, vec4(q.xy + (vec2(k & 1, k >> 1) * 2.0 - 1.0) * 0.75 * spread * texel, float(i), q.z - 0.0005));\n" \
+    "            lit /= 4.0;\n" \
+    "        }\n" \
+    "        shade *= pow(1.0 - u_shadow_strength[i] * (1.0 - lit) * fade, 2.2);\n" \
+    "    }\n" \
+    "    return shade;\n" \
+    "}\n"
+
 /* the GS's modulate (texel times vertex colour), done on linear values; characters lit by a key
  * light, the ambient and a rim; cut-out edges antialiased by alpha to coverage */
 static const char *kMeshFs =
@@ -202,49 +297,16 @@ static const char *kMeshFs =
     "layout(location = 11) uniform int u_room_lit;\n"   /* lit draws: by the room's lights */
     "layout(location = 12) uniform vec3 u_lpos[3];\n"
     "layout(location = 18) uniform float u_lrange[3];\n"
-    "layout(location = 22) uniform int u_nshadows;\n"
     PS2_LIGHT   /* (u_lcol: 0..128, times intensity) */
-    "layout(location = 23) uniform mat4 u_shadow_vp[12];\n"
-    "layout(location = 35) uniform vec4 u_shadow_info[12];\n"   /* the caster's middle, its size */
-    "layout(location = 47) uniform float u_shadow_strength[12];\n"
+    RECEIVED_GLSL
     "layout(location = 59) uniform int u_receive;\n"
     "layout(location = 60) uniform float u_char_light;\n"
     "layout(location = 61) uniform vec4 u_tint;\n"   /* the whole draw tinted and faded (a character: 1 1 1 1 as it is) */
     "layout(location = 63) uniform float u_unfogged;\n"   /* drawn after the room's fog: 1 */
-    "layout(binding = 1) uniform sampler2DArrayShadow u_shadow;\n"
-    "layout(location = 64) uniform vec4 u_shadow_light[12];\n"   /* where its light shades from, its shadows' reach */
-    "layout(location = 76) uniform int u_nblockers;\n"
-    "layout(location = 77) uniform vec3 u_blocker[96];\n"   /* 6 each: 4 corners, the facing, the top middle */
     "layout(location = 190) uniform int u_character;\n"
-    "layout(location = 187) uniform int u_shadow_soft;\n"   /* 16 samples a pixel (else 4) */
     "layout(location = 0) out vec4 o_color;\n"
-    /* the lights' blockers (room.c room_blocked, the original's Shadow_BlockerVolumes): shadow i's
-     * light shaded from p by one - p behind a quad facing away from it, in the pyramid from the
-     * light through it, before its far end (the corners each the reach on) */
-    "bool blocked(int i, vec3 p) {\n"
-    "    vec3 lp = u_shadow_light[i].xyz;\n"
-    "    float len = u_shadow_light[i].w;\n"
-    "    if (!(len > 0.0)) return false;\n"
-    "    for (int b = 0; b < 16; b++) {\n"
-    "        if (b >= u_nblockers) break;\n"
-    "        vec3 q[4] = vec3[4](u_blocker[b * 6], u_blocker[b * 6 + 1], u_blocker[b * 6 + 3], u_blocker[b * 6 + 2]);\n"
-    "        vec3 n = u_blocker[b * 6 + 4];\n"
-    "        if (!(dot(lp - u_blocker[b * 6 + 5], n) < 0.0) || !(dot(p - q[0], n) > 0.0)) continue;\n"
-    "        vec3 mid = 0.25 * (q[0] + q[1] + q[2] + q[3]);\n"
-    "        bool inside = true;\n"
-    "        for (int k = 0; k < 4; k++) {\n"
-    "            vec3 sn = cross(q[k] - lp, q[(k + 1) & 3] - lp);\n"
-    "            if (dot(sn, p - lp) * dot(sn, mid - lp) < 0.0) inside = false;\n"
-    "        }\n"
-    "        if (!inside) continue;\n"
-    "        vec3 f0 = q[0] + normalize(q[0] - lp) * len, f1 = q[1] + normalize(q[1] - lp) * len;\n"
-    "        vec3 f2 = q[2] + normalize(q[2] - lp) * len, f3 = q[3] + normalize(q[3] - lp) * len;\n"
-    "        vec3 fn = cross(f2 - f0, f3 - f1);\n"
-    "        vec3 fm = 0.25 * (f0 + f1 + f2 + f3);\n"
-    "        if (dot(fn, p - fm) * dot(fn, lp - fm) >= 0.0) return true;\n"
-    "    }\n"
-    "    return false;\n"
-    "}\n"
+    "layout(location = 196) uniform int u_sharp_tex;\n"
+    SHARP_GLSL
     "layout(location = 1) out vec4 o_mask;\n"   /* the bloom mask; drawn after the room's fog (no fog there); a character (no occlusion there) */
     "void main() {\n"
     /* (a triangle with a corner outside the PS2's clip volume isn't drawn at all, as the
@@ -253,6 +315,7 @@ static const char *kMeshFs =
     "    vec4 c = vec4(pow(max(v_col.rgb, 0.0), vec3(2.2)), v_col.a);\n"
     "    if (u_use_tex != 0) {\n"
     "        vec4 t = texture(u_tex, v_st);\n"   /* sRGB texture: already linear */
+    "        if (u_sharp_tex != 0) t.rgb = sharper(u_tex, v_st, t, " ANYWHERE ").rgb;\n"
     "        if (u_solid_tex != 0) t.a = 1.0;\n"
     "        c *= t;\n"
     "    }\n"
@@ -286,37 +349,7 @@ static const char *kMeshFs =
     "        c.rgb += rim * (u_room_lit != 0 ? light : max(light, u_ambient)) * clamp(c.rgb * 2.0, 0.0, 1.0) * c.a;\n"
     "    }\n"
     "    if (u_receive != 0) {\n"   /* characters' shadows: PCF over a disc, softer and fading with distance */
-    "        vec2 texel = 1.0 / vec2(textureSize(u_shadow, 0).xy);\n"
-    "        const vec2 disc[16] = vec2[16](vec2(-0.94, -0.40), vec2(0.95, -0.77), vec2(-0.09, -0.93), vec2(0.34, 0.29),\n"
-    "            vec2(-0.92, 0.46), vec2(-0.82, 0.15), vec2(-0.38, 0.28), vec2(-0.26, 0.98), vec2(0.97, 0.32),\n"
-    "            vec2(0.79, -0.24), vec2(-0.49, -0.75), vec2(0.20, 0.79), vec2(0.65, 0.68), vec2(0.21, -0.20),\n"
-    "            vec2(0.44, -0.94), vec2(-0.19, -0.37));\n"
-    "        for (int i = 0; i < 12; i++) {\n"
-    "            if (i >= u_nshadows) break;\n"
-    "            vec4 lp = u_shadow_vp[i] * vec4(v_pos, 1.0);\n"
-    "            if (lp.w <= 0.0) continue;\n"
-    "            vec3 q = lp.xyz / lp.w * 0.5 + 0.5;\n"
-    "            if (any(lessThan(q, vec3(0.0))) || any(greaterThan(q, vec3(1.0)))) continue;\n"
-    "            float far = length(v_pos - u_shadow_info[i].xyz) / u_shadow_info[i].w;\n"
-    "            float fade = 1.0 - smoothstep(1.0, 5.0, far);\n"
-    /* (nothing to darken: the samples and the blockers - the costly part - not looked at) */
-    "            if (!(fade > 0.0) || !(u_shadow_strength[i] > 0.0) || blocked(i, v_pos)) continue;\n"
-    /* (sharp by the caster, softer the further it falls: the penumbra a lamp's size gives, not a
-     * cut-out's edge all the way to the shadow's end) */
-    "            float spread = mix(1.0, 5.0, smoothstep(0.5, 3.0, far));\n"
-    "            float lit = 0.0;\n"
-    "            if (u_shadow_soft != 0) {\n"
-    "                for (int k = 0; k < 16; k++)\n"
-    "                    lit += texture(u_shadow, vec4(q.xy + disc[k] * spread * texel, float(i), q.z - 0.0005));\n"
-    "                lit /= 16.0;\n"
-    "            } else {\n"   /* (fewer: the low-power look - 4 filtered taps a texel and a half apart) */
-    "                for (int k = 0; k < 4; k++)\n"
-    "                    lit += texture(u_shadow, vec4(q.xy + (vec2(k & 1, k >> 1) * 2.0 - 1.0) * 0.75 * spread * texel, float(i), q.z - 0.0005));\n"
-    "                lit /= 4.0;\n"
-    "            }\n"
-    /* (darkening by the strength as it looks on screen, not in linear values) */
-    "            c.rgb *= pow(1.0 - u_shadow_strength[i] * (1.0 - lit) * fade, 2.2);\n"
-    "        }\n"
+    "        c.rgb *= received(v_pos);\n"
     "    }\n"
     "    if (u_use_tex != 0) {\n"
     "        if (u_coverage != 0) {\n"   /* a sharp edge where alpha crosses the cut-off */
@@ -358,11 +391,15 @@ static const char *kShadowFs =
 
 #define SHADOW_SIZE 1024
 
+static GLuint sPlain, sShade;   /* the plain room's programs (below) */
+static void plain_ready(void);
+
 /* ---- state ---- */
 
 typedef struct Vertex2d {
     float x, y, u, v;
     uint8_t rgba[4];
+    float box[4];   /* a picture's: the part of it drawn (u, v from, to) */
 } Vertex2d;
 
 static struct {
@@ -394,10 +431,13 @@ static const char *k2dVs =
     "layout(location = 0) in vec2 a_pos;\n"
     "layout(location = 1) in vec2 a_uv;\n"
     "layout(location = 2) in vec4 a_col;\n"
+    "layout(location = 3) in vec4 a_box;\n"   /* the part of the picture drawn */
     "layout(location = 0) uniform mat4 u_proj;\n"
     "out vec2 v_uv;\n"
     "out vec4 v_col;\n"
+    "out vec4 v_box;\n"
     "void main() {\n"
+    "    v_box = a_box;\n"
     "    gl_Position = u_proj * vec4(a_pos, 0.0, 1.0);\n"
     "    v_uv = a_uv;\n"
     "    v_col = a_col;\n"
@@ -423,12 +463,19 @@ static const char *k2dImageFs =   /* a picture (a movie's frame), times the colo
     "layout(location = 1) uniform int u_fixed;\n"   /* a fixed-alpha blend: the texture's alpha only
                                                      * tests, as the GS's (none drawn where it is 0;
                                                      * filtered, its edges' colour faded by it) */
+    "layout(location = 2) uniform int u_sharp;\n"
+    "in vec4 v_box;\n"
     "out vec4 o_color;\n"
+    SHARP_GLSL
     "vec3 to_srgb(vec3 c) {\n"
     "    return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));\n"
     "}\n"
     "void main() {\n"
-    "    vec4 t = texture(u_image, v_uv);\n"
+    /* (its middles of texels at most: not the letter or the picture beside it in the texture) */
+    "    vec2 half_texel = 0.5 / vec2(textureSize(u_image, 0));\n"
+    "    vec4 box = vec4(min(v_box.xy + half_texel, v_box.zw), max(v_box.zw - half_texel, v_box.xy));\n"
+    "    vec4 t = texture(u_image, clamp(v_uv, box.xy, box.zw));\n"
+    "    if (u_sharp != 0) t = min(sharper(u_image, v_uv, t, box), vec4(1.0, 1.0, 1.0, max(t.a, 1.0)));\n"
     "    if (u_fixed != 0) {\n"
     "        if (t.a < 1.0 / 255.0) discard;\n"
     "        o_color = vec4(to_srgb(t.rgb) * min(t.a, 1.0), 1.0) * v_col;\n"
@@ -499,6 +546,7 @@ int render_init(void) {
     attribute(R.vao2d, 0, 2, GL_FLOAT, GL_FALSE, offsetof(Vertex2d, x));
     attribute(R.vao2d, 1, 2, GL_FLOAT, GL_FALSE, offsetof(Vertex2d, u));
     attribute(R.vao2d, 2, 4, GL_UNSIGNED_BYTE, GL_TRUE, offsetof(Vertex2d, rgba));
+    attribute(R.vao2d, 3, 4, GL_FLOAT, GL_FALSE, offsetof(Vertex2d, box));
     glVertexArrayVertexBuffer(R.vao2d, 0, R.vbo2d, 0, sizeof(Vertex2d));
     make_font();
     make_blob();
@@ -623,6 +671,7 @@ void render_camera(const Mat4 *proj, const Mat4 *view, Vec3 eye, float znear, fl
     glProgramUniform3f(R.mesh_prog, U_AMBIENT, gRender.ambient.x, gRender.ambient.y, gRender.ambient.z);
     glProgramUniform3f(R.mesh_prog, U_EYE, eye.x, eye.y, eye.z);
     glProgramUniform1f(R.mesh_prog, U_RIM, gRender.rim);
+    glProgramUniform1i(R.mesh_prog, U_SHARP_TEX, gRender.sharp_tex);
 }
 
 void render_draw_lights(Vec3 ambient, const DrawLight *lights, int n, Vec3 root) {
@@ -810,21 +859,29 @@ void render_shadows_end(void) {
     for (i = 0; i < R.nshadows; i++) {
         memcpy(vp + i * 16, R.shadow_vp[i].m, sizeof(R.shadow_vp[i].m));
     }
-    glProgramUniform1i(R.mesh_prog, U_NSHADOWS, R.nshadows);
-    glProgramUniform1i(R.mesh_prog, U_SHADOW_SOFT, gRender.shadow_soft);
-    if (R.nshadows > 0) {
-        glProgramUniformMatrix4fv(R.mesh_prog, U_SHADOW_VP, R.nshadows, GL_FALSE, vp);
-        glProgramUniform4fv(R.mesh_prog, U_SHADOW_INFO, R.nshadows, &R.shadow_info[0][0]);
-        glProgramUniform1fv(R.mesh_prog, U_SHADOW_STRENGTH, R.nshadows, R.shadow_strength);
-        glProgramUniform4fv(R.mesh_prog, U_SHADOW_LIGHT, R.nshadows, &R.shadow_light[0][0]);
+    plain_ready();
+    for (i = 0; i < 2; i++) {
+        GLuint to = i == 0 ? R.mesh_prog : sShade;
+
+        glProgramUniform1i(to, U_NSHADOWS, R.nshadows);
+        glProgramUniform1i(to, U_SHADOW_SOFT, gRender.shadow_soft);
+        if (R.nshadows > 0) {
+            glProgramUniformMatrix4fv(to, U_SHADOW_VP, R.nshadows, GL_FALSE, vp);
+            glProgramUniform4fv(to, U_SHADOW_INFO, R.nshadows, &R.shadow_info[0][0]);
+            glProgramUniform1fv(to, U_SHADOW_STRENGTH, R.nshadows, R.shadow_strength);
+            glProgramUniform4fv(to, U_SHADOW_LIGHT, R.nshadows, &R.shadow_light[0][0]);
+        }
     }
 }
 
 void render_blockers(const float *v, int n) {
     n = n < 0 ? 0 : n > RENDER_MAX_BLOCKERS ? RENDER_MAX_BLOCKERS : n;
+    plain_ready();
     glProgramUniform1i(R.mesh_prog, U_NBLOCKERS, n);
+    glProgramUniform1i(sShade, U_NBLOCKERS, n);
     if (n > 0) {
         glProgramUniform3fv(R.mesh_prog, U_BLOCKER, n * 6, v);
+        glProgramUniform3fv(sShade, U_BLOCKER, n * 6, v);
     }
 }
 
@@ -1144,32 +1201,72 @@ static const char *kPlainVs =
     "layout(location = 0) uniform mat4 u_mvp;\n"
     "out vec2 v_st;\n"
     "out vec4 v_col;\n"
+    "invariant gl_Position;\n"
     "void main() {\n"
     "    gl_Position = u_mvp * vec4(a_pos, 1.0);\n"
     "    v_st = a_st;\n"
     "    v_col = a_col * (255.0 / 128.0);\n"
     "}\n";
-#define PLAIN_FS(tail) \
-    "#version 460 core\n" \
-    "in vec2 v_st;\n" \
-    "in vec4 v_col;\n" \
-    "layout(binding = 0) uniform sampler2D u_tex;\n" \
-    "layout(location = 1) uniform int u_use_tex;\n" \
-    "layout(location = 2) uniform float u_unfogged;\n" \
-    "layout(location = 0) out vec4 o_color;\n" \
-    "layout(location = 1) out vec4 o_mask;\n" \
-    "void main() {\n" \
-    "    vec4 c = vec4(pow(max(v_col.rgb, 0.0), vec3(2.2)), v_col.a);\n" \
-    "    if (u_use_tex != 0) c *= texture(u_tex, v_st);\n" \
-    tail \
-    "    o_color = c;\n" \
-    "    o_mask = vec4(0.0, u_unfogged, 0.0, 0.0);\n" \
-    "}\n"
-static GLuint sPlain;
+static const char *kPlainFs =
+    "#version 460 core\n"
+    "in vec2 v_st;\n"
+    "in vec4 v_col;\n"
+    "layout(binding = 0) uniform sampler2D u_tex;\n"
+    "layout(location = 1) uniform int u_use_tex;\n"
+    "layout(location = 2) uniform float u_unfogged;\n"
+    "layout(location = 3) uniform int u_sharp_tex;\n"
+    "layout(location = 4) uniform int u_solid_tex;\n"
+    "layout(location = 5) uniform float u_mask;\n"
+    SHARP_GLSL
+    "layout(location = 0) out vec4 o_color;\n"
+    "layout(location = 1) out vec4 o_mask;\n"
+    "void main() {\n"
+    "    vec4 c = vec4(pow(max(v_col.rgb, 0.0), vec3(2.2)), v_col.a);\n"
+    "    if (u_use_tex != 0) {\n"
+    "        vec4 t = texture(u_tex, v_st);\n"
+    "        if (u_sharp_tex != 0) t.rgb = sharper(u_tex, v_st, t, " ANYWHERE ").rgb;\n"
+    "        if (u_solid_tex != 0) t.a = 1.0;\n"
+    "        c *= t;\n"
+    "        if (c.a < 1.0 / 255.0) discard;\n"
+    "    }\n"
+    "    o_color = c;\n"
+    "    o_mask = vec4(u_mask * clamp(c.a, 0.0, 1.0), u_unfogged, 0.0, 0.0);\n"
+    "}\n";
 
+/* the characters' shadows laid over what the plain program drew, in a pass of their own: should the
+ * GPU lose that one, the shadows go, not the room */
+static const char *kShadeVs2 =
+    "#version 460 core\n"
+    "layout(location = 0) in vec3 a_pos;\n"
+    "layout(location = 1) in vec2 a_st;\n"
+    "layout(location = 0) uniform mat4 u_mvp;\n"
+    "layout(location = 192) uniform mat4 u_place;\n"
+    "out vec2 v_st;\n"
+    "out vec3 v_pos;\n"
+    "invariant gl_Position;\n"
+    "void main() {\n"
+    "    gl_Position = u_mvp * vec4(a_pos, 1.0);\n"
+    "    v_st = a_st;\n"
+    "    v_pos = (u_place * vec4(a_pos, 1.0)).xyz;\n"
+    "}\n";
+static const char *kShadeFs2 =
+    "#version 460 core\n"
+    "in vec2 v_st;\n"
+    "in vec3 v_pos;\n"
+    "layout(binding = 0) uniform sampler2D u_tex;\n"
+    "layout(location = 1) uniform int u_cut;\n"   /* only where the texture is there */
+    RECEIVED_GLSL
+    "out vec4 o_color;\n"
+    "void main() {\n"
+    "    if (u_cut != 0 && texture(u_tex, v_st).a < 1.0 / 255.0) discard;\n"
+    "    float s = received(v_pos);\n"
+    "    if ((floatBitsToUint(s) & 0x7F800000u) == 0x7F800000u) s = 1.0;\n"   /* (not a number: no shadow) */
+    "    o_color = vec4(vec3(clamp(s, 0.0, 1.0)), 1.0);\n"
+    "}\n";
 static void plain_ready(void) {
     if (sPlain == 0) {
-        sPlain = gl_program(kPlainVs, PLAIN_FS("    if (c.a < 1.0 / 255.0) discard;\n"), "plain room");
+        sPlain = gl_program(kPlainVs, kPlainFs, "plain room");
+        sShade = gl_program(kShadeVs2, kShadeFs2, "shadows on the room");
     }
 }
 
@@ -1250,20 +1347,32 @@ static void cut_triangle(const float *m, const MeshVertex *v) {
     }
 }
 
-/* draws d[0..n) of a mesh whose corners are v made into sCutMesh; at[i], count[i]: draw i's there */
-static void cut_draws(const float *m, const MeshVertex *v, const MeshDraw *d, int n, int *at) {
+/* the room's see-through parts and its little things (webs, leaves, papers) are cut here whatever
+ * the way: on the Mali a small draw came and went whole as the camera moved a little, as the solid
+ * rooms did before they were cut */
+#define CUT_SMALL 1500   /* vertices */
+
+/* draws d[0..n) of a mesh whose corners are v made into sCutMesh, all of them or the small and
+ * see-through ones: draw i's from[i] to from[i] + count[i] there; from -1, it is drawn as it is */
+typedef struct Cut { int from, count; } Cut;
+
+static void cut_draws(const float *m, const MeshVertex *v, const MeshDraw *d, int n, int all, Cut *at) {
     int i, k;
 
     sCutN = 0;
     for (i = 0; i < n; i++) {
-        at[i] = sCutN;
+        at[i] = (Cut){sCutN, 0};
+        if (!all && d[i].part == MESH_SOLID && d[i].count > CUT_SMALL) {
+            at[i].from = -1;
+            continue;
+        }
         for (k = d[i].first; k + 3 <= d[i].first + d[i].count; k += 3) {
             if (!corner_out(m, &v[k]) && !corner_out(m, &v[k + 1]) && !corner_out(m, &v[k + 2])) {
                 cut_triangle(m, &v[k]);
             }
         }
+        at[i].count = sCutN - at[i].from;
     }
-    at[n] = sCutN;
     if (sCutN > 0) {
         render_mesh_update(&sCutMesh, sCut, sCutN);
     }
@@ -1307,14 +1416,50 @@ void render_mesh_tint(float r, float g, float b, float a) {
     sTint[3] = a < 0.0f ? 0.0f : a > 1.0f ? 1.0f : a;
 }
 
+static const Mat4 *sPlace;   /* the mesh being drawn is in its own space: where that is in the room */
+
 void render_mesh_at(const Mat4 *view_proj, const Mat4 *place, const GpuMesh *g, const MeshDraw *d, int nd,
                     const GpuTexture *textures, int ntextures, const uint32_t groups[8]) {
     Mat4 mvp = mat4_mul(*view_proj, *place);
 
     glProgramUniformMatrix4fv(R.mesh_prog, U_PLACE, 1, GL_FALSE, place->m);
     set_int(&sSet.placed, U_PLACED, 1);
+    sPlace = place;
     render_mesh(g, &mvp, d, nd, textures, ntextures, groups);
+    sPlace = NULL;
     set_int(&sSet.placed, U_PLACED, 0);
+}
+
+/* what lies flat on what is drawn already (MeshDraw.over): a little nearer, so that it shows */
+static void over_by(int over) {
+    static int now;
+
+    if (over == now) {
+        return;
+    }
+    now = over;
+    if (over > 0) {
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(-0.5f * (float)over, -8.0f * (float)over);
+    } else {
+        glDisable(GL_POLYGON_OFFSET_FILL);
+    }
+}
+
+/* a draw as it is, or as it was cut */
+static GLuint sVao;   /* the one bound */
+static void draw_part(const GpuMesh *g, const MeshDraw *x, const Cut *at) {
+    int cut = at != NULL && at->from >= 0, count = cut ? at->count : x->count;
+    GLuint vao = cut ? sCutMesh.vao : g->vao;
+
+    if (count <= 0) {
+        return;
+    }
+    if (vao != sVao) {
+        glBindVertexArray(vao);
+        sVao = vao;
+    }
+    glDrawArrays(GL_TRIANGLES, cut ? at->from : x->first, count);
 }
 
 void render_mesh(const GpuMesh *g, const Mat4 *mvp, const MeshDraw *d, int nd, const GpuTexture *textures,
@@ -1322,12 +1467,16 @@ void render_mesh(const GpuMesh *g, const Mat4 *mvp, const MeshDraw *d, int nd, c
     int i, multisampled = post_samples() > 1, faded = sTint[3] < 1.0f;
     const MeshVertex *corners = sClip ? sCorners : NULL;
     int solid = corners != NULL && nd > 0 && d[0].part == MESH_SOLID && !d[0].blend && !d[0].additive && !faded;
-    int plain = solid && (gRoomWay & ROOM_PLAIN), cut = solid && (gRoomWay & ROOM_CUT), *cut_at = NULL;
+    int plain = corners != NULL && !faded && (gRoomWay & ROOM_PLAIN), cut = corners != NULL && !faded;
+    Cut *cut_at = NULL;
 
     sCorners = NULL;
 
     if (g->vao == 0) {
         return;
+    }
+    for (i = 0; i < nd; i++) {   /* (a mod's props lit as the characters: the mesh program's work) */
+        plain &= !d[i].lit && !d[i].character;
     }
     glProgramUniformMatrix4fv(R.mesh_prog, U_MVP, 1, GL_FALSE, mvp->m);
     if (memcmp(sSet.tint, sTint, sizeof(sTint)) != 0) {
@@ -1340,22 +1489,24 @@ void render_mesh(const GpuMesh *g, const Mat4 *mvp, const MeshDraw *d, int nd, c
         glBindTextureUnit(2, R.bone_tex);
     }
     if (cut) {
-        cut_at = malloc((size_t)(nd + 1) * sizeof(*cut_at));
+        cut_at = malloc((size_t)(nd > 0 ? nd : 1) * sizeof(*cut_at));
         cut = cut_at != NULL;
         if (cut) {
-            cut_draws(mvp->m, corners, d, nd, cut_at);
+            cut_draws(mvp->m, corners, d, nd, solid && (gRoomWay & ROOM_CUT), cut_at);
         }
     }
     if (plain) {
         plain_ready();
         glProgramUniformMatrix4fv(sPlain, 0, 1, GL_FALSE, mvp->m);
         glProgramUniform1f(sPlain, 2, sUnfogged);
+        glProgramUniform1i(sPlain, 3, gRender.sharp_tex);
     }
     glUseProgram(plain ? sPlain : R.mesh_prog);
     glDisable(GL_BLEND);   /* (for both targets: only the colour one ever blends) */
     glBindSampler(0, R.sampler);
     glBindTextureUnit(1, R.shadow_tex);
-    glBindVertexArray(cut ? sCutMesh.vao : g->vao);
+    glBindVertexArray(g->vao);
+    sVao = g->vao;
     /* faded as a whole, as the original's fading layers ($0F / $1A / $23: what a layer drew goes
      * back to the screen behind it by one alpha): its depth first, colour off, so that only its
      * nearest surface blends over what is behind - not its far side and insides through itself */
@@ -1407,15 +1558,14 @@ void render_mesh(const GpuMesh *g, const Mat4 *mvp, const MeshDraw *d, int nd, c
          * 0x1B5EC0 -; the characters come after, from layer $A (+0x152C), the layers drawn in order) */
         if (plain) {
             glProgramUniform1i(sPlain, 1, tex != 0);
+            glProgramUniform1i(sPlain, 4, x->solid_tex);
+            glProgramUniform1f(sPlain, 5, x->mask ? 1.0f : 0.0f);
         } else {
             draw_switches(tex != 0, x, coverage, !x->mask && !x->character, x->mask ? 1.0f : 0.0f);
         }
         glBindTextureUnit(0, tex);
-        if (!cut) {
-            glDrawArrays(GL_TRIANGLES, x->first, x->count);
-        } else if (cut_at[i + 1] > cut_at[i]) {
-            glDrawArrays(GL_TRIANGLES, cut_at[i], cut_at[i + 1] - cut_at[i]);
-        }
+        over_by(x->over);
+        draw_part(g, x, cut_at != NULL ? &cut_at[i] : NULL);
         gRenderKept += x->count / 3;
         if (solid && gRenderTrace != NULL) {   /* (the picture check, looking for where the room goes) */
             gRenderTrace(i);
@@ -1424,6 +1574,31 @@ void render_mesh(const GpuMesh *g, const Mat4 *mvp, const MeshDraw *d, int nd, c
             glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         }
     }
+    if (plain && solid && R.nshadows > 0) {   /* the characters' shadows on it */
+        const Mat4 none = mat4_identity();
+
+        glUseProgram(sShade);
+        glProgramUniformMatrix4fv(sShade, 0, 1, GL_FALSE, mvp->m);
+        glProgramUniformMatrix4fv(sShade, U_PLACE, 1, GL_FALSE, sPlace != NULL ? sPlace->m : none.m);
+        glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        glEnablei(GL_BLEND, 0);
+        glBlendFunc(GL_ZERO, GL_SRC_COLOR);
+        glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+        glDepthMask(GL_FALSE);
+        for (i = 0; i < nd; i++) {
+            const MeshDraw *x = &d[i];
+            GLuint tex = x->texture >= 0 && x->texture < ntextures ? textures[x->texture] : 0;
+
+            if ((x->group != 0 && !(groups[x->group >> 5] >> (x->group & 31) & 1)) || x->mask || x->no_zwrite || x->additive) {
+                continue;
+            }
+            glProgramUniform1i(sShade, 1, tex != 0 && !x->solid_tex);
+            glBindTextureUnit(0, tex);
+            over_by(x->over);
+            draw_part(g, x, cut_at != NULL ? &cut_at[i] : NULL);
+        }
+    }
+    over_by(0);
     free(cut_at);
     glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glBindVertexArray(0);
@@ -1434,6 +1609,13 @@ void render_mesh(const GpuMesh *g, const Mat4 *mvp, const MeshDraw *d, int nd, c
 
 /* ---- 2D ---- */
 
+static void box_of(Vertex2d *v, float u0, float v0, float u1, float v1) {
+    v->box[0] = fminf(u0, u1);
+    v->box[1] = fminf(v0, v1);
+    v->box[2] = fmaxf(u0, u1);
+    v->box[3] = fmaxf(v0, v1);
+}
+
 static void quad(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1, uint32_t rgba) {
     Vertex2d q[4];
     static const int kOrder[6] = {0, 1, 2, 0, 2, 3};
@@ -1443,15 +1625,16 @@ static void quad(float x0, float y0, float x1, float y1, float u0, float v0, flo
         R.cap2d = R.cap2d * 2 + 6 * 256;
         R.v2d = realloc(R.v2d, (size_t)R.cap2d * sizeof(Vertex2d));
     }
-    q[0] = (Vertex2d){x0, y0, u0, v0, {0}};
-    q[1] = (Vertex2d){x1, y0, u1, v0, {0}};
-    q[2] = (Vertex2d){x1, y1, u1, v1, {0}};
-    q[3] = (Vertex2d){x0, y1, u0, v1, {0}};
+    q[0] = (Vertex2d){x0, y0, u0, v0, {0}, {0}};
+    q[1] = (Vertex2d){x1, y0, u1, v0, {0}, {0}};
+    q[2] = (Vertex2d){x1, y1, u1, v1, {0}, {0}};
+    q[3] = (Vertex2d){x0, y1, u0, v1, {0}, {0}};
     for (i = 0; i < 4; i++) {
         q[i].rgba[0] = (uint8_t)(rgba >> 24);
         q[i].rgba[1] = (uint8_t)(rgba >> 16);
         q[i].rgba[2] = (uint8_t)(rgba >> 8);
         q[i].rgba[3] = (uint8_t)rgba;
+        box_of(&q[i], u0, v0, u1, v1);
     }
     for (i = 0; i < 6; i++) {
         R.v2d[R.n2d++] = q[kOrder[i]];
@@ -1515,11 +1698,12 @@ void render_image_quad(GpuTexture t, const float xy[8], float u0, float v0, floa
         int k = kOrder[i];
         Vertex2d *v = &R.v2d[R.n2d++];
 
-        *v = (Vertex2d){xy[k * 2], xy[k * 2 + 1], uv[k * 2], uv[k * 2 + 1], {0}};
+        *v = (Vertex2d){xy[k * 2], xy[k * 2 + 1], uv[k * 2], uv[k * 2 + 1], {0}, {0}};
         v->rgba[0] = (uint8_t)(rgba >> 24);
         v->rgba[1] = (uint8_t)(rgba >> 16);
         v->rgba[2] = (uint8_t)(rgba >> 8);
         v->rgba[3] = (uint8_t)rgba;
+        box_of(v, u0, v0, u1, v1);
     }
 }
 
@@ -1542,6 +1726,7 @@ static void image_draw(void) {
         glBlendFunc(GL_CONSTANT_COLOR, blend == RENDER_BLEND_MIX ? GL_ONE_MINUS_CONSTANT_COLOR : GL_ONE);
     }
     glProgramUniform1i(R.prog2d_image, 1, blend != RENDER_BLEND_NORMAL);
+    glProgramUniform1i(R.prog2d_image, 2, gRender.sharp_tex);
     glProgramUniformMatrix4fv(R.prog2d_image, 0, 1, GL_FALSE, proj.m);
     glUseProgram(R.prog2d_image);
     glBindTextureUnit(0, t);

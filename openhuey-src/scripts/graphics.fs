@@ -40,7 +40,7 @@ PRIVATE>
 \ depth of field and lights (the original's), the characters shadowed from those lights, none of the
 \ haze or film grain, the colours as they are
 : look-base
-    1e ['] gfx.scale float!
+    1e ['] gfx.scale float!  ['] gfx.fxaa off  0e ['] gfx.sharpen float!  ['] gfx.sharp-textures on
     ['] gfx.room-lights on  ['] gfx.shadow-maps on  1e ['] gfx.character-light float!   \ (the game lit and shadowed its characters too)
     ['] gfx.room-fog on  ['] gfx.room-tint on  ['] gfx.room-bloom on  ['] gfx.room-dof on
     ['] gfx.fog off  0e ['] gfx.grain float!   \ (no grain: in a game this dark it reads as dither)
@@ -51,7 +51,7 @@ PRIVATE>
 \ (src/game/model.c light_rgba: per vertex, no boost, no rim) - and none of OpenHuey's own effects
 : look-original
     look-base
-    1 ['] gfx.msaa int!  1 ['] gfx.aspect int!  16e ['] gfx.anisotropy float!  ['] gfx.shadow-soft on
+    1 ['] gfx.msaa int!  1 ['] gfx.aspect int!  16e ['] gfx.anisotropy float!  ['] gfx.shadow-soft on  ['] gfx.sharp-textures off
     1 ['] gfx.ps2-lighting int!  0e ['] gfx.rim float!
     ['] gfx.ssao off  ['] gfx.bloom off  ['] gfx.shadows off
     0 ['] gfx.tonemap int!  0e ['] gfx.vignette float! ;
@@ -211,7 +211,10 @@ s" Preset: low-power computer" ' look-low-power action 0 0 0 item
 s" Fullscreen (F11)" ' gfx.fullscreen flag 0 1 0 item
 s" Picture"         ' gfx.aspect choice 0 1   s" fill the screen" s" 4:3" 2 names item
 s" Antialiasing"    ' gfx.msaa doubling 1 8 0 item
-s" Resolution scale" ' gfx.scale number 500 2000 250 item
+s"   FXAA"          ' gfx.fxaa flag 0 1 0 item
+s" Resolution scale" ' gfx.scale number 500 2000 50 item   \ (past 1: the whole picture antialiased, SSAA)
+s" Sharpening"      ' gfx.sharpen number 0 1000 100 item   \ (below 1 of the resolution: SGSR's upscaling)
+s" Sharp textures"  ' gfx.sharp-textures flag 0 1 0 item
 s" Texture filter"  ' gfx.anisotropy number 1000 16000 1000 item
 s" Room's own fog"   ' gfx.room-fog flag 0 1 0 item
 s" Room's own tint"  ' gfx.room-tint flag 0 1 0 item

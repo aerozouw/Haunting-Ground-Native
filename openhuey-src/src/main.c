@@ -42,6 +42,7 @@
 #include "platform/snddrv.h"
 #include "platform/update.h"
 #include "platform/sound.h"
+#include "platform/gl.h"
 #include "platform/platform.h"
 #include "platform/touch.h"
 #include "platform/movie.h"
@@ -815,6 +816,11 @@ static const struct { int way; const char *name; } kWays[] = {
     {ROOM_PLAIN | ROOM_CUT | ROOM_LATE | ROOM_SPLIT, "plain+cut+late+split"},
 };
 #define WAYS (int)(sizeof(kWays) / sizeof(kWays[0]))
+#define WAY_PLAIN 4
+
+/* the way to begin with: on OpenGL ES the plain program, whatever is seen - on a Mali-G720 the mesh
+ * program's rooms went at some views (normal, split, late and cut alike), its never */
+static int first_way(void) { return gl_es() ? WAY_PLAIN : 0; }
 
 static struct {
     float at[CHECK_ACROSS * CHECK_DOWN * 2];
@@ -910,7 +916,7 @@ static void check_take(Engine *e) {
             fprintf(stderr, "check: no way of drawing it shows the room\n");
             sCheck.hopeless++;
         }
-        sCheck.way = 0;
+        sCheck.way = first_way();
         sCheck.state = CHECK_LOST;
         sCheck.tried = 0;
     } else {
@@ -1006,10 +1012,11 @@ static void way_read(void) {
     FILE *fp;
     int k = 0;
 
+    sCheck.way = first_way();
     way_path(path, sizeof(path));
     fp = fopen(path, "r");
     if (fp != NULL) {
-        if (fscanf(fp, "%d", &k) == 1 && k > 0 && k < WAYS) {
+        if (fscanf(fp, "%d", &k) == 1 && k >= 0 && k < WAYS) {
             sCheck.way = k;
             fprintf(stderr, "check: rooms drawn the way the tour kept: %s\n", kWays[k].name);
         }
@@ -1021,12 +1028,12 @@ static void way_read(void) {
 static void p_check_total(Forth *f, Word *w) {
     char path[1024];
     FILE *fp;
-    int k, best = 0;
+    int k, best = first_way();
 
     (void)f; (void)w;
     fprintf(stderr, "tour: OVER: %d views, %d lost, %d mended, %d with too little room to tell; by way:", sTour.views, sTour.lost, sTour.mended,
             sTour.nothing);
-    for (k = 1; k < WAYS; k++) {
+    for (k = 0; k < WAYS; k++) {
         fprintf(stderr, " %s %d", kWays[k].name, sTour.by[k]);
         best = sTour.by[k] > sTour.by[best] ? k : best;
     }

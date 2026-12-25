@@ -324,6 +324,8 @@ static float rdf(const uint8_t *p) {
     return f;
 }
 
+static int part_layer(int part);
+
 static void load_doors(Room *r) {
     size_t s7size, s8size;
     const uint8_t *s7 = pac_section(&r->pac, PAC_DOORS, &s7size), *s8 = pac_section(&r->pac, PAC_DOORS2, &s8size);
@@ -658,6 +660,11 @@ int room_load(Room *r, int id) {
         }
     }
     if (r->mesh.nv > 0) {
+        int over = roommesh_overlays(&r->mesh, part_layer);
+
+        if (over > 0) {
+            fprintf(stderr, "room %03X: %d of %d draws lie flat on others\n", id, over, r->mesh.nd);
+        }
         render_mesh_upload(&r->gpu, r->mesh.v, r->mesh.nv);
     }
     load_textures(r);
@@ -832,6 +839,8 @@ void room_draw_begin(Room *r, Vec3 eye, Vec3 forward) {
         int n = roommesh_dynamic(&r->mesh, eye, forward, r->moving_v, r->moving_d), nv = 0, i;
 
         for (i = 0; i < n; i++) {
+            /* (one that stays where it was made may be on a wall or the ground: over what is there) */
+            r->moving_d[i].over = r->mesh.dyn[i].billboard == 0 && r->mesh.dyn[i].parallax == 0 ? 2 : 0;
             nv = r->moving_d[i].first + r->moving_d[i].count > nv ? r->moving_d[i].first + r->moving_d[i].count : nv;
         }
         render_mesh_update(&r->moving, r->moving_v, nv > 0 ? nv : 1);

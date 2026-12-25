@@ -15,6 +15,7 @@ STRIP=$(ls "$NDK"/toolchains/llvm/prebuilt/*/bin/llvm-strip)
 "$STRIP" -o "$OUT/pkg/lib/arm64-v8a/libSDL3.so" "$OUT/sdl-inst/lib/libSDL3.so"
 cp "$FFMPEG/lib/libavutil.so" "$FFMPEG/lib/libavcodec.so" "$OUT/pkg/lib/arm64-v8a/"
 cp -r "$SRC/scripts" "$OUT/pkg/assets/scripts"
+mkdir -p "$OUT/pkg/assets/licenses" && cp "$SRC/licenses/"* "$OUT/pkg/assets/licenses/"
 cp -r "$SRC/examples/mods/item-props" "$OUT/pkg/assets/selftest/mod"
 echo "a folder the self test opens as the game's data: nothing in it" > "$OUT/pkg/assets/selftest/data/SYSTEM/empty.txt"
 (cd "$OUT/pkg/assets" && { cat $(find . -type f | LC_ALL=C sort) | sha256sum | cut -c1-16; find * -type f | LC_ALL=C sort; } > "$OUT/files.txt" && mv "$OUT/files.txt" files.txt)
