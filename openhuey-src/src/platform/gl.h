@@ -74,6 +74,7 @@ typedef GLenum (APIENTRY *HGA_GLGETERROR)(void);
     X(HGA_GLSTENCILFUNC, glStencilFunc)                                        \
     X(HGA_GLSTENCILOP, glStencilOp)                                            \
     X(PFNGLBINDBUFFERPROC, glBindBuffer)                                       \
+    X(PFNGLBINDBUFFERBASEPROC, glBindBufferBase)                               \
     X(PFNGLMAPBUFFERRANGEPROC, glMapBufferRange)                               \
     X(PFNGLUNMAPBUFFERPROC, glUnmapBuffer)                                     \
     X(HGA_GLFLUSH, glFlush)                                                    \
@@ -145,6 +146,7 @@ GL_DSA_FUNCTIONS(GL_DECLARE)
 #define glStencilOp p_glStencilOp
 #define glViewport p_glViewport
 #define glBindBuffer p_glBindBuffer
+#define glBindBufferBase p_glBindBufferBase
 #define glMapBufferRange p_glMapBufferRange
 #define glUnmapBuffer p_glUnmapBuffer
 #define glFlush p_glFlush
@@ -225,6 +227,8 @@ GL_DSA_FUNCTIONS(GL_DECLARE)
 /* load the pointers (a GL context must be current): fallbacks 0 the driver's 4.5+ functions (0 if
  * one is missing), 1 gl.c's 3.3 fallbacks for them. 0 if a needed function is missing */
 int gl_load(int fallbacks);
+/* the GPU and what it can, said in the log */
+void gl_describe(void);
 /* 1 on the 3.3 path (gl.c's fallbacks, GLSL 3.30) */
 int gl_low(void);
 /* 1 on OpenGL ES 3.2 (Android; HGA_GLES): the 3.3 path, its shaders GLSL ES 3.20 */

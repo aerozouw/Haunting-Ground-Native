@@ -1,6 +1,12 @@
 package org.openhuey.experiment;
 
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Shader;
 
 /** The game's own title picture and logo, out of the player's disc image: the first texture of
  * SYSTEM/TITLE.TEX (512 x 512: the picture its top 336 lines, the logo the rest - the original's
@@ -24,6 +30,89 @@ final class TitleArt {
             px[i] |= 0xff000000;
         }
         return new TitleArt(px);
+    }
+
+    /** The logo as an icon (an adaptive one's whole square, `size` across: its middle two thirds are
+     * always seen) over the title's picture, darkened. Its two words one above the other where they
+     * stand clear of each other: larger so. */
+    Bitmap icon(int size) {
+        Bitmap b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        Paint p = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+        int w = logo.getWidth(), h = logo.getHeight();
+        int[] px = new int[w * h];
+        logo.getPixels(px, 0, w, 0, 0, w, h);
+        int[][] parts = words(px, w, h);
+
+        c.drawColor(0xff14080a);
+        /* (the picture is 16:9 on the screen: as wide a part of it as it is high) */
+        int across = W * 9 / 16;
+        c.drawBitmap(picture, new Rect((W - across) / 2, 0, (W + across) / 2, PICTURE), new RectF(0, 0, size, size), p);
+        p.setShader(new LinearGradient(0, 0, 0, size, 0x90100608, 0xd0100608, Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, size, size, p);
+        p.setShader(null);
+
+        float room = size * (parts.length > 1 ? 0.56f : 0.62f), tall = 0, gap = size * 0.02f;
+        float[] high = new float[parts.length], wide = new float[parts.length];
+        float stretch = 1280.0f / W / (377.0f / (H - PICTURE)), widest = 1;   /* (as the start page shows it) */
+        for (int[] r : parts) {
+            widest = Math.max(widest, (r[2] - r[0]) * stretch);
+        }
+        for (int i = 0; i < parts.length; i++) {
+            wide[i] = (parts[i][2] - parts[i][0]) * stretch * room / widest;
+            high[i] = (parts[i][3] - parts[i][1]) * room / widest;
+            tall += high[i] + (i > 0 ? gap : 0);
+        }
+        float y = (size - tall) / 2;
+        for (int i = 0; i < parts.length; i++) {
+            int[] r = parts[i];
+            c.drawBitmap(logo, new Rect(r[0], r[1], r[2], r[3]),
+                    new RectF((size - wide[i]) / 2, y, (size + wide[i]) / 2, y + high[i]), p);
+            y += high[i] + gap;
+        }
+        return b;
+    }
+
+    /** Where the logo's drawing is ({left, top, right, bottom}): one part, or two where an empty
+     * strip near its middle parts them. */
+    static int[][] words(int[] px, int w, int h) {
+        int[] all = bounds(px, w, 0, 0, w, h);
+        if (all == null) {
+            return new int[][] {{0, 0, w, h}};
+        }
+        int wide = all[2] - all[0], from = -1, best = 0, at = 0;
+        for (int x = all[0] + wide / 4; x <= all[2] - wide / 4; x++) {
+            if (bounds(px, w, x, all[1], x + 1, all[3]) == null) {
+                from = from < 0 ? x : from;
+                if (x + 1 - from > best) {
+                    best = x + 1 - from;
+                    at = from;
+                }
+            } else {
+                from = -1;
+            }
+        }
+        if (best * 50 < wide || wide < (all[3] - all[1]) * 2) {   /* (too narrow a strip, or no line of words) */
+            return new int[][] {all};
+        }
+        return new int[][] {bounds(px, w, all[0], all[1], at, all[3]), bounds(px, w, at + best, all[1], all[2], all[3])};
+    }
+
+    private static int[] bounds(int[] px, int w, int x0, int y0, int x1, int y1) {
+        int[] r = {x1, y1, x0, y0};
+        for (int y = y0; y < y1; y++) {
+            for (int x = x0; x < x1; x++) {
+                int c = px[y * w + x];
+                /* (seen: neither see-through nor as good as black) */
+                if ((c >>> 24) > 48 && Math.max(c >> 16 & 0xff, Math.max(c >> 8 & 0xff, c & 0xff)) > 24) {
+                    r[0] = Math.min(r[0], x);
+                    r[1] = Math.min(r[1], y);
+                    r[2] = Math.max(r[2], x + 1);
+                    r[3] = Math.max(r[3], y + 1);
+                }
+            }
+        }
+        return r[2] > r[0] ? r : null;
     }
 
     /** A .TEX bank's first texture as ARGB (as the program's data/tex.c); null if it isn't as expected. */

@@ -1,15 +1,19 @@
 package org.openhuey.experiment;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Icon;
 import android.graphics.drawable.RippleDrawable;
 import android.content.res.ColorStateList;
 import android.net.Uri;
@@ -56,6 +60,7 @@ public class MainActivity extends Activity {
     private File iso;
     private int rounds;     /* (a search for each showing: an older one's answer dropped) */
     private String artOf;   /* the image whose picture is up */
+    private Bitmap icon;    /* the title's logo as an icon, once that image is read */
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -286,6 +291,7 @@ public class MainActivity extends Activity {
             }
             final File found = iso;
             final TitleArt art = found != null && !found.getPath().equals(artOf) ? TitleArt.from(Disc.titleTextures(found)) : null;
+            final Bitmap logoIcon = art != null ? art.icon(432) : null;
             runOnUiThread(() -> {
                 if (round != rounds || isDestroyed()) {
                     return;
@@ -306,6 +312,12 @@ public class MainActivity extends Activity {
                     logo.setAlpha(0.0f);
                     banner.animate().alpha(1.0f).setDuration(500);
                     logo.animate().alpha(1.0f).setDuration(900);
+                    icon = logoIcon;
+                    setTaskDescription(new ActivityManager.TaskDescription("Haunting Ground", icon));
+                    if (!settings().getBoolean("icon-asked", false) && !pinned()) {   /* (once: later from the settings) */
+                        settings().edit().putBoolean("icon-asked", true).apply();
+                        pinIcon();
+                    }
                 }
             });
         }).start();
@@ -317,6 +329,57 @@ public class MainActivity extends Activity {
         start.setAlpha(iso != null ? 1.0f : 0.45f);
         start.setOnClickListener(iso != null ? v -> play(iso.getAbsolutePath()) : null);
         note.setText(what);
+    }
+
+    /* ---- the title's logo as the icon on the home screen: an app's own icon is fixed in its APK, and
+     * the logo is the game's, so it goes there as a shortcut made from the player's disc image ---- */
+
+    private static final String PIN = "title-logo";
+
+    private boolean pinned() {
+        for (ShortcutInfo s : getSystemService(ShortcutManager.class).getPinnedShortcuts()) {
+            if (s.getId().equals(PIN) && s.isEnabled()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The phone asked to put it there (it asks the player); false if it can't. */
+    private boolean pinIcon() {
+        ShortcutManager m = getSystemService(ShortcutManager.class);
+        try {
+            return icon != null && m.isRequestPinShortcutSupported() && m.requestPinShortcut(
+                    new ShortcutInfo.Builder(this, PIN).setShortLabel("Haunting Ground").setIcon(Icon.createWithAdaptiveBitmap(icon))
+                            .setIntent(new Intent(Intent.ACTION_MAIN).setClass(this, MainActivity.class)).build(), null);
+        } catch (RuntimeException e) {
+            android.util.Log.w("openhuey", "icon not added", e);
+            return false;
+        }
+    }
+
+    /** From the settings: some phones (Xiaomi's) drop the request unsaid until the app is allowed it. */
+    private void addIcon(View from) {
+        if (icon == null) {
+            told("Choose the Haunting Ground ISO first.");
+            return;
+        }
+        boolean asked = pinIcon();
+        from.postDelayed(() -> {
+            if (isDestroyed() || (asked && !from.hasWindowFocus())) {   /* (the phone's own question is up) */
+                return;
+            }
+            if (pinned()) {
+                told("The icon is on your home screen.");
+                return;
+            }
+            new AlertDialog.Builder(this)
+                    .setMessage("Your phone didn't ask to add the icon. Allow \"Home screen shortcuts\" in this app's permissions, then tap Add again.")
+                    .setPositiveButton("Open app settings", (d, i) -> startActivity(new Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))))
+                    .setNegativeButton("Close", null)
+                    .show();
+        }, 1500);
     }
 
     /* ---- the settings: a page of its own over the start, a row for each, its choices in a line ---- */
@@ -346,6 +409,12 @@ public class MainActivity extends Activity {
         list.setOrientation(LinearLayout.VERTICAL);
         list.setPadding(dp(44), 0, dp(44), dp(20));
         graphics(list);
+        section(list, "App");
+        LinearLayout home = row(list, "Home screen icon", "The title logo, read from your ISO");
+        TextView add = button("Add", false);
+        add.setTextSize(15);
+        add.setOnClickListener(v -> addIcon(v));
+        home.addView(add, new LinearLayout.LayoutParams(dp(176), dp(44)));
         section(list, "Log");
         LinearLayout row = row(list, "Latest log", "What the game wrote the last time it ran");
         TextView save = button("Save to Download", false);

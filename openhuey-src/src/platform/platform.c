@@ -317,6 +317,7 @@ int platform_open(const char *title, int w, int h, int hidden, int low) {
     }
     fprintf(stderr, "platform: OpenGL %s (%s)%s\n", (const char *)glGetString(GL_VERSION), (const char *)glGetString(GL_RENDERER),
             low ? " - the 3.3 way" : "");
+    gl_describe();
     touch_open();
     return 1;
 }

@@ -66,6 +66,7 @@ typedef void (APIENTRY *HGA_GLREADBUFFER)(GLenum);
     X(PFNGLVERTEXATTRIBPOINTERPROC, glVertexAttribPointer)                     \
     X(PFNGLENABLEVERTEXATTRIBARRAYPROC, glEnableVertexAttribArray)             \
     X(PFNGLGETUNIFORMLOCATIONPROC, glGetUniformLocation)                       \
+    X(PFNGLGETACTIVEUNIFORMPROC, glGetActiveUniform)                           \
     X(PFNGLUNIFORM1IPROC, glUniform1i)                                         \
     X(PFNGLUNIFORM1FPROC, glUniform1f)                                         \
     X(PFNGLUNIFORM2FPROC, glUniform2f)                                         \
@@ -680,6 +681,29 @@ int gl_load(int fallbacks) {
     return ok;
 }
 
+void gl_describe(void) {
+    static const struct { GLenum what; const char *name; } kLimits[] = {
+        {GL_MAX_TEXTURE_SIZE, "texture"},
+        {GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, "units"},
+        {GL_MAX_TEXTURE_BUFFER_SIZE, "buffer texels"},
+        {GL_MAX_FRAGMENT_UNIFORM_VECTORS, "fragment uniforms"},
+        {GL_MAX_VERTEX_UNIFORM_VECTORS, "vertex uniforms"},
+        {GL_MAX_UNIFORM_BLOCK_SIZE, "uniform block"},
+        {GL_MAX_SAMPLES, "samples"},
+    };
+    size_t i;
+
+    fprintf(stderr, "gl: %s, GLSL %s;", (const char *)glGetString(GL_VENDOR),
+            (const char *)glGetString(GL_SHADING_LANGUAGE_VERSION));
+    for (i = 0; i < sizeof(kLimits) / sizeof(kLimits[0]); i++) {
+        GLint n = 0;
+
+        glGetIntegerv(kLimits[i].what, &n);
+        fprintf(stderr, "%s %s %d", i > 0 ? "," : "", kLimits[i].name, (int)n);
+    }
+    fprintf(stderr, "; anisotropy %s\n", sAnisotropy ? "yes" : "no");
+}
+
 int gl_low(void) {
     return sLow;
 }
@@ -821,6 +845,29 @@ static GLuint shader(GLenum type, const char *src, const char *name) {
     return s;
 }
 
+/* the uniforms a program uses, in rows of four (arrays an element a row or more, as every driver
+ * takes them at worst): OpenGL ES promises a fragment shader only 224 */
+#define UNIFORM_ROWS 200
+
+static int uniform_rows(GLuint p) {
+    GLint n = 0, i;
+    int rows = 0;
+
+    glGetProgramiv(p, GL_ACTIVE_UNIFORMS, &n);
+    for (i = 0; i < n; i++) {
+        GLenum type = 0;
+        GLint size = 0;
+        char name[64];
+
+        c_glGetActiveUniform(p, (GLuint)i, sizeof(name), NULL, &size, &type, name);
+        if (c_glGetUniformLocation(p, name) < 0) {   /* (a uniform block's: not counted among them) */
+            continue;
+        }
+        rows += size * (type == GL_FLOAT_MAT4 ? 4 : type == GL_FLOAT_MAT3 ? 3 : 1);
+    }
+    return rows;
+}
+
 /* the 3.3 path: the declarations' locations looked up, the samplers' units set */
 static void map_locations(GLuint p, const Rewritten *rw, int nrw) {
     ProgramInfo *info;
@@ -883,6 +930,9 @@ unsigned int gl_program(const char *vs, const char *fs, const char *name) {
     if (sLow) {
         if (ok) {
             map_locations(p, rw, 2);
+            if (uniform_rows(p) > UNIFORM_ROWS) {
+                fprintf(stderr, "gl: program %s: %d rows of uniforms - a GPU may refuse it\n", name, uniform_rows(p));
+            }
         }
         free(rw[0].src);
         free(rw[1].src);

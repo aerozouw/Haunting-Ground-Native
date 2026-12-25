@@ -69,9 +69,8 @@ void render_look_tick(void) {
  * u_light_color 6, u_ambient 7, u_eye 8, u_rim 9; the texture on unit 0. */
 
 enum { U_MVP, U_USE_TEX, U_SOLID_TEX, U_LIT, U_COVERAGE, U_LIGHT_DIR, U_LIGHT_COLOR, U_AMBIENT, U_EYE, U_RIM, U_MASK,
-       U_ROOM_LIT, U_LPOS = 12, U_LCOL = 15, U_LRANGE = 18, U_AMBIENT128 = 21, U_NSHADOWS = 22, U_SHADOW_VP = 23,
-       U_SHADOW_INFO = 35, U_SHADOW_STRENGTH = 47, U_RECEIVE = 59, U_CHAR_LIGHT = 60, U_ALPHA = 61,
-       U_REJECT = 62, U_UNFOGGED = 63, U_SHADOW_LIGHT = 64, U_NBLOCKERS = 76, U_BLOCKER = 77,   /* (12 shadows, 16 blockers) */
+       U_ROOM_LIT, U_LPOS = 12, U_LCOL = 15, U_LRANGE = 18, U_AMBIENT128 = 21, U_NSHADOWS = 22, U_RECEIVE = 59, U_CHAR_LIGHT = 60, U_ALPHA = 61,
+       U_REJECT = 62, U_UNFOGGED = 63, U_NBLOCKERS = 76,
        U_PS2 = 180, U_PDIR = 181, U_PFALL = 184, U_SHADOW_SOFT = 187, U_SKIN = 188, U_NBONES = 189, U_CHARACTER = 190, U_PLACED = 191,
        U_PLACE = 192, U_SHARP_TEX = 196 };   /* (arrays: a location an element) */
 
@@ -207,15 +206,20 @@ static const char *kMeshVs =
  * 16 samples (the low-power look: 4), sharp by the caster, softer the further it falls - the
  * penumbra a lamp's size gives -; darkening by the strength as it looks on screen, not in linear
  * values; where there is nothing to darken the samples and the blockers, the costly part, not looked at */
+/* the shadows and what keeps them back, in a uniform block (binding 0: a block's own when none is
+ * said): as plain uniforms they made the mesh shader's 222 rows of four, and OpenGL ES promises 224 -
+ * too near for a GPU that keeps some for itself */
 #define RECEIVED_GLSL \
     "layout(location = 22) uniform int u_nshadows;\n" \
-    "layout(location = 23) uniform mat4 u_shadow_vp[12];\n" \
-    "layout(location = 35) uniform vec4 u_shadow_info[12];\n" \
-    "layout(location = 47) uniform float u_shadow_strength[12];\n" \
+    "layout(std140) uniform Received {\n"   /* (struct Received) */ \
+    "    mat4 u_shadow_vp[12];\n" \
+    "    vec4 u_shadow_info[12];\n" \
+    "    vec4 u_shadow_light[12];\n" \
+    "    vec4 u_shadow_strength[12];\n" \
+    "    vec4 u_blocker[96];\n" \
+    "};\n" \
     "layout(binding = 1) uniform sampler2DArrayShadow u_shadow;\n" \
-    "layout(location = 64) uniform vec4 u_shadow_light[12];\n" \
     "layout(location = 76) uniform int u_nblockers;\n" \
-    "layout(location = 77) uniform vec3 u_blocker[96];\n" \
     "layout(location = 187) uniform int u_shadow_soft;\n" \
     "bool blocked(int i, vec3 p) {\n" \
     "    vec3 lp = u_shadow_light[i].xyz;\n" \
@@ -223,9 +227,9 @@ static const char *kMeshVs =
     "    if (!(len > 0.0)) return false;\n" \
     "    for (int b = 0; b < 16; b++) {\n" \
     "        if (b >= u_nblockers) break;\n" \
-    "        vec3 q[4] = vec3[4](u_blocker[b * 6], u_blocker[b * 6 + 1], u_blocker[b * 6 + 3], u_blocker[b * 6 + 2]);\n" \
-    "        vec3 n = u_blocker[b * 6 + 4];\n" \
-    "        if (!(dot(lp - u_blocker[b * 6 + 5], n) < 0.0) || !(dot(p - q[0], n) > 0.0)) continue;\n" \
+    "        vec3 q[4] = vec3[4](u_blocker[b * 6].xyz, u_blocker[b * 6 + 1].xyz, u_blocker[b * 6 + 3].xyz, u_blocker[b * 6 + 2].xyz);\n" \
+    "        vec3 n = u_blocker[b * 6 + 4].xyz;\n" \
+    "        if (!(dot(lp - u_blocker[b * 6 + 5].xyz, n) < 0.0) || !(dot(p - q[0], n) > 0.0)) continue;\n" \
     "        vec3 mid = 0.25 * (q[0] + q[1] + q[2] + q[3]);\n" \
     "        bool inside = true;\n" \
     "        for (int k = 0; k < 4; k++) {\n" \
@@ -256,7 +260,7 @@ static const char *kMeshVs =
     "        if (any(lessThan(q, vec3(0.0))) || any(greaterThan(q, vec3(1.0)))) continue;\n" \
     "        float far = length(p - u_shadow_info[i].xyz) / u_shadow_info[i].w;\n" \
     "        float fade = 1.0 - smoothstep(1.0, 5.0, far);\n" \
-    "        if (!(fade > 0.0) || !(u_shadow_strength[i] > 0.0) || blocked(i, p)) continue;\n" \
+    "        if (!(fade > 0.0) || !(u_shadow_strength[i].x > 0.0) || blocked(i, p)) continue;\n" \
     "        float spread = mix(1.0, 5.0, smoothstep(0.5, 3.0, far));\n" \
     "        float lit = 0.0;\n" \
     "        if (u_shadow_soft != 0) {\n" \
@@ -268,7 +272,7 @@ static const char *kMeshVs =
     "                lit += texture(u_shadow, vec4(q.xy + (vec2(k & 1, k >> 1) * 2.0 - 1.0) * 0.75 * spread * texel, float(i), q.z - 0.0005));\n" \
     "            lit /= 4.0;\n" \
     "        }\n" \
-    "        shade *= pow(1.0 - u_shadow_strength[i] * (1.0 - lit) * fade, 2.2);\n" \
+    "        shade *= pow(1.0 - u_shadow_strength[i].x * (1.0 - lit) * fade, 2.2);\n" \
     "    }\n" \
     "    return shade;\n" \
     "}\n"
@@ -395,6 +399,21 @@ static GLuint bones_ready(void);
 static void stream_next(void);
 
 static GLuint sPlain, sShade;   /* the plain room's programs (below) */
+
+/* RECEIVED_GLSL's block (std140: each row its own four) */
+static struct Received {
+    float vp[RENDER_MAX_SHADOWS][16], info[RENDER_MAX_SHADOWS][4], light[RENDER_MAX_SHADOWS][4], strength[RENDER_MAX_SHADOWS][4];
+    float blocker[RENDER_MAX_BLOCKERS * 6][4];
+} sReceived;
+static GLuint sReceivedBuf;
+
+static void received_send(void) {   /* (whole, into new storage: draws not done yet keep the old) */
+    if (sReceivedBuf == 0) {
+        glCreateBuffers(1, &sReceivedBuf);
+    }
+    glNamedBufferData(sReceivedBuf, sizeof(sReceived), &sReceived, GL_DYNAMIC_DRAW);
+    glBindBufferBase(GL_UNIFORM_BUFFER, 0, sReceivedBuf);
+}
 static void plain_ready(void);
 
 /* ---- state ---- */
@@ -585,6 +604,7 @@ int render_init(void) {
         glCreateTextures(GL_TEXTURE_BUFFER, 1, &R.bone_tex[i]);
         glTextureBuffer(R.bone_tex[i], GL_RGBA32F, R.bone_buf[i]);
     }
+    received_send();   /* (there before the first draw: a block with no buffer may lose the draw) */
     return 1;
 }
 
@@ -860,37 +880,40 @@ void render_shadow_mesh(const GpuMesh *g, const MeshDraw *d, int nd, const GpuTe
 }
 
 void render_shadows_end(void) {
-    float vp[RENDER_MAX_SHADOWS * 16];
     int i;
 
     glDisable(GL_POLYGON_OFFSET_FILL);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    for (i = 0; i < R.nshadows; i++) {
-        memcpy(vp + i * 16, R.shadow_vp[i].m, sizeof(R.shadow_vp[i].m));
-    }
     plain_ready();
     for (i = 0; i < 2; i++) {
         GLuint to = i == 0 ? R.mesh_prog : sShade;
 
         glProgramUniform1i(to, U_NSHADOWS, R.nshadows);
         glProgramUniform1i(to, U_SHADOW_SOFT, gRender.shadow_soft);
-        if (R.nshadows > 0) {
-            glProgramUniformMatrix4fv(to, U_SHADOW_VP, R.nshadows, GL_FALSE, vp);
-            glProgramUniform4fv(to, U_SHADOW_INFO, R.nshadows, &R.shadow_info[0][0]);
-            glProgramUniform1fv(to, U_SHADOW_STRENGTH, R.nshadows, R.shadow_strength);
-            glProgramUniform4fv(to, U_SHADOW_LIGHT, R.nshadows, &R.shadow_light[0][0]);
-        }
+    }
+    for (i = 0; i < R.nshadows; i++) {
+        memcpy(sReceived.vp[i], R.shadow_vp[i].m, sizeof(sReceived.vp[i]));
+        memcpy(sReceived.info[i], R.shadow_info[i], sizeof(sReceived.info[i]));
+        memcpy(sReceived.light[i], R.shadow_light[i], sizeof(sReceived.light[i]));
+        sReceived.strength[i][0] = R.shadow_strength[i];
+    }
+    if (R.nshadows > 0) {
+        received_send();
     }
 }
 
 void render_blockers(const float *v, int n) {
+    int i;
+
     n = n < 0 ? 0 : n > RENDER_MAX_BLOCKERS ? RENDER_MAX_BLOCKERS : n;
     plain_ready();
     glProgramUniform1i(R.mesh_prog, U_NBLOCKERS, n);
     glProgramUniform1i(sShade, U_NBLOCKERS, n);
+    for (i = 0; i < n * 6; i++) {
+        memcpy(sReceived.blocker[i], v + i * 3, 3 * sizeof(float));
+    }
     if (n > 0) {
-        glProgramUniform3fv(R.mesh_prog, U_BLOCKER, n * 6, v);
-        glProgramUniform3fv(sShade, U_BLOCKER, n * 6, v);
+        received_send();
     }
 }
 

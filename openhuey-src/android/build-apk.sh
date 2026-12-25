@@ -22,7 +22,8 @@ echo "a folder the self test opens as the game's data: nothing in it" > "$OUT/pk
 javac -nowarn -source 11 -target 11 -classpath "$JAR" -d "$OUT/classes" $(find "$SRC/android/java" "$SDL_SRC/android-project/app/src/main/java" -name '*.java') 2>&1 | grep -v "^warning\|^Note\|warnings\?$" || true
 [ -f "$OUT/classes/org/openhuey/experiment/MainActivity.class" ] || { echo "the Java didn't compile" >&2; exit 1; }
 "$BT/d8" --release --min-api 28 --lib "$JAR" --output "$OUT/dex" $(find "$OUT/classes" -name '*.class')
-"$BT/aapt2" link -o "$OUT/base.apk" -I "$JAR" --manifest "$SRC/android/AndroidManifest.xml" -A "$OUT/pkg/assets"
+"$BT/aapt2" compile --dir "$SRC/android/res" -o "$OUT/res.zip"
+"$BT/aapt2" link -o "$OUT/base.apk" -I "$JAR" --manifest "$SRC/android/AndroidManifest.xml" -A "$OUT/pkg/assets" "$OUT/res.zip"
 python3 -I - "$OUT" <<'P'
 import sys, zipfile, os
 o = sys.argv[1]

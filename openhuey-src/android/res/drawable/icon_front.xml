@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+  <group android:pivotX="54" android:pivotY="54" android:scaleX="0.86" android:scaleY="0.86">
+  <!-- the plate round the keyhole -->
+  <path android:fillColor="#FFB08A4A" android:pathData="M54,20.5A22.5,22.5 0 0 1 66.8,61.5L74.5,87.5H33.5L41.2,61.5A22.5,22.5 0 0 1 54,20.5Z"/>
+  <group>
+    <clip-path android:pathData="M54,23.5A19.5,19.5 0 0 1 63.3,60.1L70.5,84.5H37.5L44.7,60.1A19.5,19.5 0 0 1 54,23.5Z"/>
+    <path android:pathData="M30,20h48v68h-48z">
+      <aapt:attr name="android:fillColor">
+        <gradient android:type="linear" android:startX="54" android:startY="22" android:endX="54" android:endY="86"
+            android:startColor="#FFF1E8D8" android:endColor="#FFC0392B"/>
+      </aapt:attr>
+    </path>
+    <!-- the castle -->
+    <path android:fillColor="#FF14080A" android:pathData="M30,88V70L40,66V55.5L43.5,48L47,55.5V60H50V42L54,31L58,42V60H61V53.5L64.5,46L68,53.5V66L78,70V88Z"/>
+    <!-- a window lit, and the way up to it -->
+    <path android:fillColor="#FFF3C969" android:pathData="M52.6,45.5h2.8v4.6h-2.8z"/>
+    <path android:fillColor="#FF7A2320" android:pathData="M52.6,66H55.4L61,86H47Z"/>
+  </group>
+  </group>
+</vector>

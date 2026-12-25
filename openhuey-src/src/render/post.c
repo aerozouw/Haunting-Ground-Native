@@ -417,7 +417,12 @@ static void make_targets(int w, int h, int msaa) {
         glNamedFramebufferRenderbuffer(T.ms_fbo, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, T.ms_depth);
         glNamedFramebufferDrawBuffers(T.ms_fbo, 2, kBoth);
         if (glCheckNamedFramebufferStatus(T.ms_fbo, GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-            fprintf(stderr, "post: the multisampled framebuffer is incomplete\n");
+            fprintf(stderr, "post: no %d samples a pixel here: drawn without\n", msaa);
+            glDeleteFramebuffers(1, &T.ms_fbo);
+            glDeleteRenderbuffers(1, &T.ms_color);
+            glDeleteRenderbuffers(1, &T.ms_mask);
+            glDeleteRenderbuffers(1, &T.ms_depth);
+            T.ms_fbo = 0;
         }
     }
     T.ao_w = w / 2 > 1 ? w / 2 : 1;
@@ -605,9 +610,13 @@ void post_begin(int w, int h, int msaa, Vec3 clear) {
     static const float kNoMask[4] = {0, 0, 0, 0};
     const float colour[4] = {clear.x, clear.y, clear.z, 1.0f}, depth = 1.0f;
     GLuint target;
+    int i;
 
     if (w != T.w || h != T.h || msaa != T.msaa) {
         make_targets(w, h, msaa);
+    }
+    for (i = 0; i < 8; i++) {   /* (the last picture's targets, read by its passes: not left bound while drawn into) */
+        glBindTextureUnit((GLuint)i, 0);
     }
     target = T.ms_fbo != 0 ? T.ms_fbo : T.fbo;
     glBindFramebuffer(GL_FRAMEBUFFER, target);
@@ -624,7 +633,7 @@ void post_begin(int w, int h, int msaa, Vec3 clear) {
 }
 
 int post_samples(void) {
-    return T.msaa > 1 ? T.msaa : 1;
+    return T.ms_fbo != 0 ? T.msaa : 1;
 }
 
 static void fullscreen(GLuint fbo, int w, int h, GLuint prog) {
