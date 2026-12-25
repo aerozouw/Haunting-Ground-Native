@@ -153,6 +153,17 @@ void render_mesh_tint(float r, float g, float b, float a);
  * the PS2's clip volume (the near and far planes, the GS's drawing space round the screen) not
  * drawn at all, not cut at the screen (on for the draws until turned off) */
 void render_mesh_ps2_clip(int on);
+/* how much bigger the projection is than the camera's own angle makes it (a scene between its
+ * bars: engine_proj; else 1): the clip bands are the PS2 picture's, not the screen's */
+void render_zoom(float zoom);
+void render_ps2_bands(const Mat4 *proj, float zoom, float *x, float *y);
+/* the vertices of the mesh the next render_mesh draws (as uploaded): the clip test is then made
+ * here and what it rejects never sent. For that one draw; the GPU's own test otherwise */
+void render_mesh_corners(const MeshVertex *v);
+/* how careful the drawing is with a GPU that loses the room (the picture check, main.c check_picture):
+ * 0 as it should be; 1 no multisampling; 2 nor shadows on the room; 3 and its solid part twice */
+extern int gRenderCare;
+extern int gRenderKept;   /* triangles sent that way (the picture check: main.c) */
 /* what is drawn from now on is drawn after the room's fog (the original's layers: Fog_Draw's 9 or
  * $21), which then leaves it unfogged */
 void render_fog_after(int on);

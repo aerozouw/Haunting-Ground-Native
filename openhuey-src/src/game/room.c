@@ -809,7 +809,8 @@ static int part_layer(int part) {
 }
 
 /* the draws of d[0..n) in renderer layer `layer`, each run of them at once */
-static void draw_layer_runs(Room *r, const GpuMesh *g, const Mat4 *vp, const MeshDraw *d, int n, int layer) {
+static void draw_layer_runs(Room *r, const GpuMesh *g, const MeshVertex *v, const Mat4 *vp, const MeshDraw *d, int n,
+                            int layer) {
     int first = 0, end;
 
     while (first < n) {
@@ -819,6 +820,7 @@ static void draw_layer_runs(Room *r, const GpuMesh *g, const Mat4 *vp, const Mes
         }
         for (end = first; end < n && part_layer(d[end].part) == layer; end++) {
         }
+        render_mesh_corners(v);
         render_mesh(g, vp, d + first, end - first, r->textures, r->ntextures, r->groups);
         first = end;
     }
@@ -844,13 +846,14 @@ void room_draw_layer(Room *r, const Mat4 *view_proj, int layer) {
         return;
     }
     render_mesh_ps2_clip(1);   /* (the room's microprograms reject as the characters' do) */
-    draw_layer_runs(r, &r->gpu, view_proj, r->mesh.d, r->mesh.nd, layer);
-    draw_layer_runs(r, &r->moving, view_proj, r->moving_d, r->nmoving, layer);
+    draw_layer_runs(r, &r->gpu, r->mesh.v, view_proj, r->mesh.d, r->mesh.nd, layer);
+    draw_layer_runs(r, &r->moving, r->moving_v, view_proj, r->moving_d, r->nmoving, layer);
     if (layer == 1) {   /* (Doors_Draw: after the room's parts) */
         for (i = 0; i < ROOM_DOORS; i++) {
             if (r->doors[i].present && r->doors[i].shown) {
                 Mat4 place = door_matrix(&r->doors[i]);
 
+                render_mesh_corners(r->doors[i].mesh.v);
                 render_mesh_at(view_proj, &place, &r->doors[i].gpu, r->doors[i].mesh.d, r->doors[i].mesh.nd,
                                r->textures, r->ntextures, r->doors[i].groups);
             }
@@ -916,14 +919,12 @@ static Vec3 leaf_facing(const Mat4 *m, int face) {
     return vec3_norm(vec3_sub(leaf_point(m, face, 4), mat4_point(m, vec3(0, 0, 0))));
 }
 
-RoomView room_view(const Mat4 *proj, const Mat4 *view, Vec3 eye, float znear, float zfar) {
+RoomView room_view(const Mat4 *proj, const Mat4 *view, Vec3 eye, float znear, float zfar, float zoom) {
     RoomView v;
-    float aspect = proj->m[0] != 0.0f ? proj->m[5] / proj->m[0] : 4.0f / 3.0f;
 
     v.vp = mat4_mul(*proj, *view);
     v.eye = eye;
-    v.bx = (2047.0f / 256.0f) * (4.0f / 3.0f) / aspect;   /* (as render_mesh_ps2_clip) */
-    v.by = 2047.0f / 224.0f;
+    render_ps2_bands(proj, zoom, &v.bx, &v.by);   /* (as render_mesh_ps2_clip) */
     v.znear = znear;
     v.zfar = zfar;
     return v;
@@ -935,6 +936,41 @@ int room_in_view(const RoomView *v, Vec3 p) {
     float w = m[3] * p.x + m[7] * p.y + m[11] * p.z + m[15];
 
     return w >= v->znear && w <= v->zfar && fabsf(x) <= v->bx * w && fabsf(y) <= v->by * w;
+}
+
+int room_solid_at(const Room *r, const RoomView *v, float x, float y) {
+    const float *m = v->vp.m;
+    int d, i, k, n = 0;
+
+    for (d = 0; d < r->mesh.nd; d++) {
+        const MeshDraw *x0 = &r->mesh.d[d];
+
+        if (part_layer(x0->part) != 1 || (x0->group != 0 && !(r->groups[x0->group >> 5] >> (x0->group & 31) & 1))) {
+            continue;
+        }
+        for (i = x0->first; i + 3 <= x0->first + x0->count; i += 3) {
+            float px[3], py[3], e[3];
+
+            for (k = 0; k < 3; k++) {
+                const MeshVertex *q = &r->mesh.v[i + k];
+                float w = m[3] * q->x + m[7] * q->y + m[11] * q->z + m[15];
+
+                if (!room_in_view(v, vec3(q->x, q->y, q->z))) {
+                    break;
+                }
+                px[k] = (m[0] * q->x + m[4] * q->y + m[8] * q->z + m[12]) / w - x;
+                py[k] = (m[1] * q->x + m[5] * q->y + m[9] * q->z + m[13]) / w - y;
+            }
+            if (k < 3) {
+                continue;
+            }
+            for (k = 0; k < 3; k++) {
+                e[k] = px[k] * py[(k + 1) % 3] - px[(k + 1) % 3] * py[k];
+            }
+            n += (e[0] > 0 && e[1] > 0 && e[2] > 0) || (e[0] < 0 && e[1] < 0 && e[2] < 0);
+        }
+    }
+    return n;
 }
 
 /* where a light shades from: 5 above it (DoorShadow_FromLight +0x60, Shadow_BlockerVolumes) */

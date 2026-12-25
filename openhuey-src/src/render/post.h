@@ -67,6 +67,9 @@ void post_soft_end(void);
  * on its display values, and the scene's target is current again */
 int post_shade_begin(void);
 void post_shade_end(void);
+/* the scene's own colour at n places (0..1 across, 0..1 up), after post_finish: r g b each - for the
+ * picture check; the GPU is waited for */
+void post_probe(const float *at, int n, float *rgb);
 void post_finish(const PostCamera *cam, const RenderSettings *s, int x, int y, int w, int h, float time);
 
 #endif

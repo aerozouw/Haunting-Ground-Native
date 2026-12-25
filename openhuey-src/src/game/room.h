@@ -150,7 +150,10 @@ typedef struct RoomView {
     Vec3 eye;
     float bx, by, znear, zfar;
 } RoomView;
-RoomView room_view(const Mat4 *proj, const Mat4 *view, Vec3 eye, float znear, float zfar);
+RoomView room_view(const Mat4 *proj, const Mat4 *view, Vec3 eye, float znear, float zfar, float zoom);
+/* how many of the room's solid triangles are drawn over the place x, y of the screen (-1..1; the clip
+ * test's left out), for the picture check */
+int room_solid_at(const Room *r, const RoomView *v, float x, float y);
 int room_in_view(const RoomView *v, Vec3 p);
 
 /* an open door's shadow from one light (DoorShadow_Queue / DoorShadow_FromLight: its draw in the

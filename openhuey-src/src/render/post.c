@@ -1001,6 +1001,21 @@ static void tv_copy(void) {
     fullscreen(sTvFbo, w, h, sGreyProg);
 }
 
+void post_probe(const float *at, int n, float *rgb) {
+    int i;
+
+    glNamedFramebufferReadBuffer(T.fbo, GL_COLOR_ATTACHMENT0);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, T.fbo);
+    for (i = 0; i < n; i++) {
+        float c[4] = {0, 0, 0, 0};
+
+        glReadnPixels((int)(at[i * 2] * (float)(T.w - 1)), (int)(at[i * 2 + 1] * (float)(T.h - 1)), 1, 1, GL_RGBA, GL_FLOAT,
+                      sizeof(c), c);
+        memcpy(&rgb[i * 3], c, 3 * sizeof(float));
+    }
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+}
+
 void post_finish(const PostCamera *cam, const RenderSettings *s, int x, int y, int w, int h, float time) {
     const float *P = cam->proj.m;
     const RoomLook *l = &gRoomLook;

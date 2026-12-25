@@ -19,6 +19,7 @@ $200 constant skip-button     \ the triangle, skipping
 $400 constant act-button      \ the circle, where the cross isn't read
 $800 constant arrow-buttons
 $1000 constant start-skips    \ Start, skipping
+$2000 constant scene-buttons  \ (a scene playing: Start pauses it, skip-key skips it at once)
 $8000 constant no-buttons     \ (up, but answering to none)
 
 ok-button arrow-buttons or constant pick-buttons

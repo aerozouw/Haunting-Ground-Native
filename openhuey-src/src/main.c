@@ -785,9 +785,71 @@ static void hold_picture(void) {
     }
 }
 
+/* the picture check: a phone's GPU has lost the whole of a room from some cameras - its solid part, what
+ * is drawn after it there - with no error said. So a few pictures after the view cuts, places where the
+ * room's solid triangles are drawn are read back from the scene: all still the background, the room is
+ * lost. That is written in the log with what the view was, and the drawing made more careful a step at
+ * a time (gRenderCare) till it is seen; the log then says which step did it */
+#define CHECK_ACROSS 6
+#define CHECK_DOWN 4
+#define CHECKS_MOST 120
+static void check_picture(Engine *e, const RoomView *v) {
+    static Vec3 last;
+    static float yaw;
+    static int wait = -1, checks, lost_before;
+    float at[CHECK_ACROSS * CHECK_DOWN * 2], rgb[CHECK_ACROSS * CHECK_DOWN * 3];
+    int i, n = 0, empty = 0;
+
+    if (vec3_len(vec3_sub(e->camera.pos, last)) > 40.0f || fabsf(turned(yaw, e->camera.yaw)) > 0.5f) {
+        wait = 6;
+    }
+    last = e->camera.pos;
+    yaw = e->camera.yaw;
+    if (wait < 0 || --wait >= 0 || checks >= CHECKS_MOST || e->room.id < 0 || e->black_frame) {
+        return;
+    }
+    for (i = 0; i < CHECK_ACROSS * CHECK_DOWN; i++) {
+        float x = ((float)(i % CHECK_ACROSS) + 0.5f) / CHECK_ACROSS, y = ((float)(i / CHECK_ACROSS) + 0.5f) / CHECK_DOWN;
+
+        if (room_solid_at(&e->room, v, x * 2.0f - 1.0f, y * 2.0f - 1.0f) >= 1) {
+            at[n * 2] = x;
+            at[n * 2 + 1] = y;
+            n++;
+        }
+    }
+    if (n < 6) {   /* (little of the room there to see) */
+        return;
+    }
+    checks++;
+    post_probe(at, n, rgb);
+    for (i = 0; i < n; i++) {
+        const float bg[3] = {powf(e->clear.x, 2.2f), powf(e->clear.y, 2.2f), powf(e->clear.z, 2.2f)};
+
+        empty += fabsf(rgb[i * 3] - bg[0]) < 1e-4f && fabsf(rgb[i * 3 + 1] - bg[1]) < 1e-4f && fabsf(rgb[i * 3 + 2] - bg[2]) < 1e-4f;
+    }
+    if (empty * 10 >= n * 8) {
+        fprintf(stderr, "check: room %03X NOT SEEN (%d of %d places empty), care %d, scene %d frame %d, eye %.0f %.0f %.0f yaw %.2f "
+                "pitch %.2f fov %.2f, near %g far %g, %d triangles, %d blockers, fog %d, dof %d\n",
+                (unsigned)e->room.id, empty, n, gRenderCare, cutscene_active(), cutscene_frame(), e->camera.pos.x, e->camera.pos.y,
+                e->camera.pos.z, e->camera.yaw, e->camera.pitch, e->camera.fov, e->camera.znear, e->camera.zfar, gRenderKept,
+                e->nblockers, gRoomLook.has_fog, gRoomLook.has_dof);
+        if (gRenderCare < 3) {
+            gRenderCare++;
+            wait = 4;
+        }
+        lost_before = 1;
+    } else if (lost_before) {
+        fprintf(stderr, "check: room %03X seen again with care %d (%d of %d places empty)\n", (unsigned)e->room.id, gRenderCare, empty, n);
+        lost_before = 0;
+    } else if (checks <= 12 || checks % 10 == 0 || empty > 0) {
+        fprintf(stderr, "check: room %03X seen, care %d, %d of %d places empty, scene %d, %d triangles\n", (unsigned)e->room.id,
+                gRenderCare, empty, n, cutscene_active(), gRenderKept);
+    }
+}
+
 static void draw(Engine *e) {
     Mat4 proj, view, vp;
-    RoomView rv;
+    RoomView rv = {0};
     int i, layer;
 
     platform_size(&e->width, &e->height);
@@ -808,6 +870,7 @@ static void draw(Engine *e) {
     render_shadows_end();
     render_begin(e->width, e->height, e->clear);
     proj = engine_proj(e);
+    render_zoom(engine_zoom(e));
     view = camera_view(&e->camera);
     vp = mat4_mul(proj, view);
     render_camera(&proj, &view, e->camera.pos, e->camera.znear, e->camera.zfar);
@@ -819,10 +882,15 @@ static void draw(Engine *e) {
         goto the_2d;
     }
     room_draw_begin(&e->room, e->camera.pos, camera_forward(&e->camera));
-    rv = room_view(&proj, &view, e->camera.pos, e->camera.znear, e->camera.zfar);
+    gRenderKept = 0;
+    rv = room_view(&proj, &view, e->camera.pos, e->camera.znear, e->camera.zfar, engine_zoom(e));
     use_blockers(e, &rv);
     for (layer = 0; layer < 0x1E; layer++) {   /* the room's layers and the characters' in order */
         draw_layer(e, &vp, &view, layer);
+        if (layer == 9 && gRenderCare >= 3) {
+            render_fog_after(0);
+            room_draw_layer(&e->room, &vp, 1);
+        }
     }
     draw_reflections(e, &proj, &view, &vp);
     for (layer = 0x1E; layer < LAST_LAYER; layer++) {   /* (the later layers: in front of a reflection over everything) */
@@ -862,6 +930,9 @@ static void draw(Engine *e) {
     }
 the_2d:
     render_post();
+    if (e->alone <= 0) {
+        check_picture(e, &rv);
+    }
     engine_draw_2d(e);   /* scripts' 2D (on-draw hooks) */
     if (e->hud[0] != 0) {
         float scale = e->height >= 900 ? 3.0f : 2.0f;

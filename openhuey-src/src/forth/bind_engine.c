@@ -1752,24 +1752,29 @@ PRIM(p_door_animating) {   /* ( exit -- flag ) its animation is still going (not
 
     PUSH(exit >= 0 && exit < ROOM_DOORS && gEngine.room.doors[exit].keys != NULL ? -1 : 0);
 }
+float engine_zoom(const Engine *e) {
+    float frame[4];
+
+    if (!cutscene_letterbox() || gRender.aspect == 1 || e->height <= 0) {
+        return 1.0f;
+    }
+    render_wide_frame(e->width, e->height, frame);
+    return frame[3] / (float)e->height;
+}
 Mat4 engine_proj(const Engine *e) {
     Mat4 proj = camera_proj(&e->camera, render_aspect());
+    float zoom = engine_zoom(e);
 
-    if (cutscene_letterbox() && gRender.aspect != 1 && e->height > 0) {
-        float frame[4], zoom;
-
-        render_wide_frame(e->width, e->height, frame);
-        zoom = frame[3] / (float)e->height;
-        proj.m[0] *= zoom;
-        proj.m[5] *= zoom;
-    }
+    proj.m[0] *= zoom;
+    proj.m[5] *= zoom;
     return proj;
 }
 /* ---- the open doors' light (room.h: room_door_shades, the lights' blockers) ---- */
 static RoomView engine_room_view(void) {
     Mat4 proj = engine_proj(&gEngine), view = camera_view(&gEngine.camera);
 
-    return room_view(&proj, &view, gEngine.camera.pos, gEngine.camera.znear, gEngine.camera.zfar);
+    return room_view(&proj, &view, gEngine.camera.pos, gEngine.camera.znear, gEngine.camera.zfar,
+                     engine_zoom(&gEngine));
 }
 static RoomShade sShades[ROOM_MAX_SHADES];
 static int sNShades;

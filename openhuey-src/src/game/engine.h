@@ -88,5 +88,6 @@ void engine_draw_2d(Engine *e);
 /* the camera's projection in the window: a cutscene's (letterboxed) framed as the original's, its
  * 4:3 frame where render_wide_frame puts it - its movies' overlays are drawn to fit that */
 Mat4 engine_proj(const Engine *e);
+float engine_zoom(const Engine *e);   /* the picture bigger by this (a scene between its bars), in engine_proj already */
 
 #endif

@@ -27,6 +27,7 @@ state: pause-state
   1 floats field t        \ how far open (0..1: 0.2 a frame)
   cell field stage
   cell field choice       \ 0 the first line, 1 the second
+  cell field at-once      \ skipped by the touch button, not from the pause: no lines
 end-state
 
 : sound ( id -- )  5 bank-sound ;   \ (the driver's +0x14, bank 5)
@@ -44,7 +45,13 @@ end-state
 : open-movie ( -- )  0e t f!  movie-opening stage !  1 movie-pause  open-sound sound ;   \ Pause_Open, mode 1
 : open-play ( -- )  0e t f!  opening stage !  0 choice !  1 pause!  open-sound sound ;   \ mode 0: the world held
 : shut ( -- )   \ back to play
-    in-movie? 0= if  0 pause!  then  closed stage !  0e t f! ;
+    in-movie? 0= if  0 pause!  then  closed stage !  0e t f!  false at-once ! ;
+
+\ (the phone's own button, SDL's F13: a scene skipped at one tap, by the way the movie pause skips;
+\ a key or a pad still pauses first, as the original)
+104 constant skip-key
+: may-skip? ( -- flag )  movie-wanted?  on-title? 0= and  world-held state-flag? 0= and  no-pause state-flag? 0= and ;
+: skip-now ( -- )  true at-once !  0e t f!  skipping stage !  1 movie-pause  back-sound sound ;
 
 \ ---- the sound turned down as far as it is open (duck: the effects' master, the stream, the
 \ stage music and the movie) ----
@@ -101,6 +108,7 @@ end-state
 
 : step ( -- )
     stage @ closed = if
+        may-skip? if  scene-buttons touch-menu  skip-key key-pressed? if  skip-now exit  then  then
         may-pause? 0= if  exit  then
         movie-wanted? if  open-movie exit  then
         play-wanted? if  open-play  then  exit
@@ -156,6 +164,7 @@ $D8D0C400 constant plain-colour   \ (the font's own, palette 0: its white tinted
     buttons-told
     frame!  screen-size nip 224 / 1 max pen !
     pause-layer  0 0 screen-size  dim  ui-rect
+    at-once @ if  exit  then
     in-movie? if  unpause-msg $140 $190 line-at  skip-msg $140 $1A4 line-at  else  play-lines  then ;
 
 : quit-asked? ( -- flag )   \ (cleared as taken)

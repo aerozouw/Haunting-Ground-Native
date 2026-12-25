@@ -50,6 +50,9 @@ static const TouchButton kButtons[] = {
     {IN_MENU, ICON_LEFT, 0.20f, 0.72f, 0.078f, SDL_SCANCODE_LEFT, MENU_ARROWS},
     {IN_MENU, ICON_RIGHT, 0.52f, 0.72f, 0.078f, SDL_SCANCODE_RIGHT, MENU_ARROWS},
 
+    /* (a scene playing: skipped at one tap - pause.fs says when it can be) */
+    {IN_MENU, ICON_PAUSE, 0.13f, 0.12f, 0.065f, SDL_SCANCODE_RETURN, MENU_SCENE},
+    {IN_MENU, ICON_SKIP, -0.13f, 0.12f, 0.075f, SDL_SCANCODE_F13, MENU_SCENE},
     {IN_MOVIE, ICON_PAUSE, 0.13f, 0.12f, 0.065f, SDL_SCANCODE_RETURN, 0},
 };
 #define NBUTTONS (int)(sizeof(kButtons) / sizeof(kButtons[0]))

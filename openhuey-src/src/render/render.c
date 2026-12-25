@@ -27,6 +27,7 @@ RenderSettings gRender = {
 };
 
 RoomLook gRoomLook;
+int gRenderKept, gRenderCare;
 
 /* modes 3 / 4: a grey breathing between 0x20 and 0x80; mode 2: red with alpha between 0x80 and
  * 0xC0 - a step of 1 (or 0x10) each tick, turning at the ends */
@@ -372,7 +373,7 @@ static struct {
     int w, h;                   /* the window */
     int px, py, pw, ph;         /* the picture's rectangle in it (GL: from the bottom left) */
     Mat4 proj;
-    float znear, zfar;
+    float znear, zfar, zoom;
     GLuint shadow_prog, shadow_tex, shadow_fbo[RENDER_MAX_SHADOWS];
     int nshadows;
     Mat4 shadow_vp[RENDER_MAX_SHADOWS];
@@ -551,6 +552,9 @@ void render_begin(int w, int h, Vec3 clear) {
     float scale = s->scale < 0.25f ? 0.25f : s->scale > 2.0f ? 2.0f : s->scale;
     const float black[4] = {0, 0, 0, 1};
 
+    if (gRenderCare >= 1) {
+        samples = 1;
+    }
     while (samples > 1 && samples > gl_max_samples()) {   /* (as many as the GPU can: 4 on older ones) */
         samples >>= 1;
     }
@@ -602,6 +606,8 @@ void render_wide_frame(int w, int h, float frame[4]) {
     frame[0] = ((float)w - frame[2]) / 2.0f;
     frame[1] = ((float)h - frame[3]) / 2.0f;
 }
+
+void render_zoom(float zoom) { R.zoom = zoom; }
 
 void render_camera(const Mat4 *proj, const Mat4 *view, Vec3 eye, float znear, float zfar) {
     Vec3 l = vec3_norm(gRender.light_dir);
@@ -1107,18 +1113,66 @@ static void draw_switches(int use_tex, const MeshDraw *x, int coverage, int rece
     set_int(&sSet.receive, U_RECEIVE, receive);
 }
 
+/* the clip test's bands as set (render_mesh_ps2_clip), and the corners of the next mesh drawn
+ * (render_mesh_corners: NULL not known) */
+static int sClip;
+static float sBand[2];
+static const MeshVertex *sCorners;
+
+void render_mesh_corners(const MeshVertex *v) { sCorners = v; }
+
+/* a triangle with a corner outside the clip volume: the vertex shader's v_out, reckoned here */
+static int corner_out(const float *m, const MeshVertex *v) {
+    float w = m[3] * v->x + m[7] * v->y + m[11] * v->z + m[15];
+    float x = m[0] * v->x + m[4] * v->y + m[8] * v->z + m[12], y = m[1] * v->x + m[5] * v->y + m[9] * v->z + m[13];
+
+    return w < R.znear || w > R.zfar || fabsf(x) > sBand[0] * w || fabsf(y) > sBand[1] * w;
+}
+
+/* a draw's triangles (first .. first + count) sent, all of them, or - its corners known and the
+ * clip test on - only those it keeps, each run of them at once. Left to the shader, the rejected
+ * ones cover the screen (a wall by the camera), run for each of its samples and are thrown away
+ * there; on a phone's Mali GPU whole rooms went missing from the cameras that stand behind a wall */
+static void draw_triangles(const MeshVertex *v, const float *m, int first, int count) {
+    int at = first, end = first + count, from;
+
+    if (v == NULL) {
+        glDrawArrays(GL_TRIANGLES, first, count);
+        return;
+    }
+    while (at + 3 <= end) {
+        while (at + 3 <= end && (corner_out(m, &v[at]) || corner_out(m, &v[at + 1]) || corner_out(m, &v[at + 2]))) {
+            at += 3;
+        }
+        for (from = at; at + 3 <= end && !corner_out(m, &v[at]) && !corner_out(m, &v[at + 1]) && !corner_out(m, &v[at + 2]);
+             at += 3) {
+        }
+        if (at > from) {
+            glDrawArrays(GL_TRIANGLES, from, at - from);
+            gRenderKept += (at - from) / 3;
+        }
+    }
+}
+
 /* the character microprograms' clip test (tools/vudis.py: CLIP each corner, FCAND over the
  * triangle's three, the ADC bit then drops it): a triangle with a corner outside the PS2's clip
  * volume - nearer than the camera's near, beyond its far, or past the GS's 4096-wide drawing
  * space around the 512 x 448 screen (2047 / 256 and 2047 / 224 of the screen's half-sizes) -
  * isn't drawn at all; OpenGL would cut it at the screen and the near plane instead, so a camera
  * in a model shows its insides. On for the draws until turned off */
-void render_mesh_ps2_clip(int on) {
-    float aspect = R.proj.m[0] != 0.0f ? R.proj.m[5] / R.proj.m[0] : 4.0f / 3.0f;
+void render_ps2_bands(const Mat4 *proj, float zoom, float *x, float *y) {
+    float aspect = proj->m[0] != 0.0f ? proj->m[5] / proj->m[0] : 4.0f / 3.0f;
 
+    zoom = zoom > 0.0f ? zoom : 1.0f;
+    *x = (2047.0f / 256.0f) * (4.0f / 3.0f) / aspect * zoom;
+    *y = 2047.0f / 224.0f * zoom;
+}
+
+void render_mesh_ps2_clip(int on) {
+    sClip = on;
     if (on) {
-        glProgramUniform4f(R.mesh_prog, U_REJECT, (2047.0f / 256.0f) * (4.0f / 3.0f) / aspect, 2047.0f / 224.0f, R.znear,
-                           R.zfar);
+        render_ps2_bands(&R.proj, R.zoom, &sBand[0], &sBand[1]);
+        glProgramUniform4f(R.mesh_prog, U_REJECT, sBand[0], sBand[1], R.znear, R.zfar);
     } else {
         glProgramUniform4f(R.mesh_prog, U_REJECT, 0.0f, 0.0f, 0.0f, 0.0f);
     }
@@ -1150,6 +1204,9 @@ void render_mesh_at(const Mat4 *view_proj, const Mat4 *place, const GpuMesh *g, 
 void render_mesh(const GpuMesh *g, const Mat4 *mvp, const MeshDraw *d, int nd, const GpuTexture *textures,
                  int ntextures, const uint32_t groups[8]) {
     int i, multisampled = post_samples() > 1, faded = sTint[3] < 1.0f;
+    const MeshVertex *corners = sClip ? sCorners : NULL;
+
+    sCorners = NULL;
 
     if (g->vao == 0) {
         return;
@@ -1185,7 +1242,7 @@ void render_mesh(const GpuMesh *g, const Mat4 *mvp, const MeshDraw *d, int nd, c
         glDepthMask(GL_TRUE);
         draw_switches(tex != 0, x, 0, 0, 0.0f);
         glBindTextureUnit(0, tex);
-        glDrawArrays(GL_TRIANGLES, x->first, x->count);
+        draw_triangles(corners, mvp->m, x->first, x->count);
     }
     glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     for (i = 0; i < nd; i++) {
@@ -1218,9 +1275,9 @@ void render_mesh(const GpuMesh *g, const Mat4 *mvp, const MeshDraw *d, int nd, c
          * draws them all in layer 6 - Model_DrawWithShadow 0x1F6870, Shadow_Queue 0x1F3530 - and takes
          * them off the screen as it ends, in the slot of layer 7 - func_001B4F30, by Renderer_LayerBegin
          * 0x1B5EC0 -; the characters come after, from layer $A (+0x152C), the layers drawn in order) */
-        draw_switches(tex != 0, x, coverage, !x->mask && !x->character, x->mask ? 1.0f : 0.0f);
+        draw_switches(tex != 0, x, coverage, !x->mask && !x->character && gRenderCare < 2, x->mask ? 1.0f : 0.0f);
         glBindTextureUnit(0, tex);
-        glDrawArrays(GL_TRIANGLES, x->first, x->count);
+        draw_triangles(corners, mvp->m, x->first, x->count);
         if (x->mask) {
             glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         }
