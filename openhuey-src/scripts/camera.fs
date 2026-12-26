@@ -74,7 +74,8 @@ behaviour filming
       flag-names:panic-starting facts:state-flag? 0= if  cam-update  then   \ (her panic's start: CamDirector_Update skipped)
       shot @ shot-wanted = if  take-shot  then
       shot @ no-shot <> if  shoot  then
-      cam-cut? if  broadcast camera-cut  then ;
+      cam-cut? mod-camera? 0= and if   \ (not a cut nobody sees: shoulder.fs, a mod's camera)
+          broadcast camera-cut  then ;
 end-behaviour
 
 : camera-spawn ( -- id )  filming camera-state s" camera" spawn ;

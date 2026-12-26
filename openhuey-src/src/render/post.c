@@ -1256,7 +1256,7 @@ void post_finish(const PostCamera *cam, const RenderSettings *s, int x, int y, i
     const float *P = cam->proj.m;
     const RoomLook *l = &gRoomLook;
     int fog = s->room_fog && l->has_fog, tint = s->room_tint && l->has_tint, room_bloom = s->room_bloom && l->has_bloom;
-    int dof = s->room_dof && l->has_dof;
+    int dof = s->room_dof && l->has_dof && !gRenderFree;
     float k = room_bloom ? (l->bloom_subtract ? -l->bloom[3] : l->bloom[3]) : 0.0f;
     float bloom_rgb[3] = {l->bloom[0] * k + sBloomAdd[0], l->bloom[1] * k + sBloomAdd[1], l->bloom[2] * k + sBloomAdd[2]};
     int want_soft = dof || (tint && (l->tint_glow[3] != 0.0f || l->tint_contrast[3] != 0.0f));

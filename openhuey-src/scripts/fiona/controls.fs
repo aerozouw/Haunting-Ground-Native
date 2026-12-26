@@ -60,6 +60,7 @@ enum: direction-from  by-camera by-facing by-none by-steering ;
 : read-controls ( -- )
     read-stick
     sx sz vlen fdup f0> if  fdup sx fswap f/ way-x f!  sz fswap f/ way-z f!  else  fdrop 0e way-x f!  0e way-z f!  then
+    her-turn-mode @ door-steered = mod-camera? and if  camera-relative her-turn-mode !  then   \ (a mod's camera, or the one behind her: no old view to go by)
     her-turn-mode @ door-steered =  her-cut @ or if  after-cut  then  0 her-cut !
     sx sz small? dup if  1 her-still +!  her-still @ 6 min her-still !  else  0 her-still !  then  0=
     how nip

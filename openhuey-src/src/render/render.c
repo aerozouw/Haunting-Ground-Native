@@ -24,10 +24,11 @@ RenderSettings gRender = {
     .room_fog = 1, .room_tint = 1, .room_bloom = 1, .room_dof = 1, .game_font = 1,
     .room_lights = 1, .character_light = 1.0f, .ps2_lighting = 2, .shadow_maps = 1, .shadow_strength = 0.7f,
     .shadow_soft = 1, .sharp_tex = 1,
+    .third_person = 0, .third_distance = 17.0f, .look_speed = 1.0f,
 };
 
 RoomLook gRoomLook;
-int gRenderKept, gRoomWay;
+int gRenderKept, gRoomWay, gRenderFree;
 void (*gRenderTrace)(int draws);
 
 /* modes 3 / 4: a grey breathing between 0x20 and 0x80; mode 2: red with alpha between 0x80 and
@@ -1371,7 +1372,7 @@ static void plain_ready(void) {
 /* the triangles that show, cut here to the screen's sides: nothing reaches the GPU that the clip
  * test rejects, nor lies or reaches outside the picture. The draws' vertices follow each other in
  * sCut, cut[i] where they are */
-#define CUT_MOST 9   /* (a triangle cut by four planes: seven corners at most) */
+#define CUT_MOST 10   /* (a triangle cut by five planes: eight corners at most) */
 static MeshVertex *sCut;
 static int sCutN, sCutMost;
 static GpuMesh sCutMesh;
@@ -1395,17 +1396,23 @@ static void between(MeshVertex *o, const MeshVertex *a, const MeshVertex *b, flo
 static float side_of(const float *m, const MeshVertex *v, int side) {   /* (0 and up: inside; linear along an edge) */
     float w = m[3] * v->x + m[7] * v->y + m[11] * v->z + m[15];
     int r = side >> 1;
-    float p = m[r] * v->x + m[4 + r] * v->y + m[8 + r] * v->z + m[12 + r];
+    float p;
+
+    if (side == 4) {
+        return w - R.znear;
+    }
+    p = m[r] * v->x + m[4 + r] * v->y + m[8 + r] * v->z + m[12 + r];
 
     return side & 1 ? w + p : w - p;
 }
 
 static void cut_triangle(const float *m, const MeshVertex *v) {
     MeshVertex a[CUT_MOST], b[CUT_MOST];
-    int n = 3, side, i;
+    int n = 3, k, i;
 
     memcpy(a, v, 3 * sizeof(*v));
-    for (side = 0; side < 4 && n >= 3; side++) {
+    for (k = gRenderFree ? -1 : 0; k < 4 && n >= 3; k++) {   /* (the near plane first) */
+        const int side = k < 0 ? 4 : k;
         float d[CUT_MOST];
         int to = 0;
 
@@ -1465,7 +1472,7 @@ static void cut_draws(const float *m, const MeshVertex *v, const MeshDraw *d, in
             continue;
         }
         for (k = d[i].first; k + 3 <= d[i].first + d[i].count; k += 3) {
-            if (!corner_out(m, &v[k]) && !corner_out(m, &v[k + 1]) && !corner_out(m, &v[k + 2])) {
+            if (gRenderFree || (!corner_out(m, &v[k]) && !corner_out(m, &v[k + 1]) && !corner_out(m, &v[k + 2]))) {
                 cut_triangle(m, &v[k]);
             }
         }
@@ -1517,11 +1524,14 @@ void render_mesh_ps2_clip(int on) {
     }
 }
 
+void render_mesh_no_reject(void) { glProgramUniform4f(R.mesh_prog, U_REJECT, 0.0f, 0.0f, 0.0f, 0.0f); }
+
 /* what is drawn from now is after the room's fog (its layer: 9 drawn early, else $21 - Fog_Draw):
  * the fog leaves it be */
-void render_fog_after(int on) {
-    sUnfogged = on ? 1.0f : 0.0f;
-    glProgramUniform1f(R.mesh_prog, U_UNFOGGED, on ? 1.0f : 0.0f);
+void render_fog_after(int on) { render_unfogged(on ? 1.0f : 0.0f); }
+void render_unfogged(float part) {
+    sUnfogged = part;
+    glProgramUniform1f(R.mesh_prog, U_UNFOGGED, part);
 }
 
 void render_mesh_tint(float r, float g, float b, float a) {

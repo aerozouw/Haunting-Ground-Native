@@ -220,7 +220,8 @@ characters' yaw - `cam.pitch` positive up, `cam.fov` the vertical view in radian
 `mod-camera! ( on -- )` gives it the view (from the camera as it is) or gives it back, and
 `mod-camera? ( -- flag )` says whether it has it now: a cutscene's or an event's shot keeps the
 game's camera and the mod's has it again after. Fiona walks by the camera, so she goes where the
-mod's camera looks. `mouse-capture ( on -- )` holds the mouse in the window, its motion all look
+mod's camera looks. `mod-camera-moves ( -- )`, said in a tick, tells that it moved on from where it was
+and didn't cut (at 60 pictures a second one is made between). `mouse-capture ( on -- )` holds the mouse in the window, its motion all look
 (`mouse-dx`, `mouse-dy`: pixels this tick). The sample: `examples/mods/first-person` (through her
 eyes - `body-head` her head, `body-yaw` her facing - the mouse or the arrows looking; F4 off).
 

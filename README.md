@@ -25,7 +25,7 @@ This is a personal experiment, not a finished product.
 
 | GPU | State |
 |---|---|
-| Mali-G720 (Poco X8 Pro) | Version 0.10 was played on this phone at about 60 fps. |
+| Mali-G720 (Poco X8 Pro) | Played on this phone at about 60 fps, up to 0.14. |
 | Adreno (Snapdragon) | Prepared since 0.11, **not tested on a real phone yet**. |
 
 What this port adds to OpenHuey:
@@ -33,7 +33,18 @@ What this port adds to OpenHuey:
 - an OpenGL ES 3.2 path, with workarounds for rooms that vanished on Mali
 - touch controls whose icons follow what you can do, and a button to skip cutscenes
 - movies, 60 fps, automatic checkpoints
+- an optional third-person camera over Fiona's shoulder (see below)
 - a start page and graphics settings: resolution, FXAA or SSAA, anisotropic filtering, sharpening
+
+### Third-person camera
+
+It is off by default. Switch at any time with the camera button at the top left, or in **Settings >
+Camera**, and drag on the right side of the screen to look around. Cutscenes keep the original
+camera.
+
+The rooms were made for fixed cameras, so this view fills in what they lack: a full sky outdoors,
+and black doorways while a door is open. Some rooms may still show gaps. The way the sky is drawn is
+new in 0.15 and was only tried in a test room, not yet in the game itself.
 
 If something looks wrong, open **Settings > Save to Download** and attach that log to an issue.
 Have a look through it first: it names the folder your disc image is in.

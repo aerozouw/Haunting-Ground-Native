@@ -21,6 +21,8 @@ typedef struct Engine {
     bool held_last[SDL_SCANCODE_COUNT];     /* (as they were at the last tick's start) */
     bool held_pressed[SDL_SCANCODE_COUNT];  /* went down since: they count as pressed this tick */
     Camera camera;
+    int free_view;          /* the camera is a mod's or the one behind Fiona, none of the game's shots (gRenderFree);
+                             * 2: moved on from the last tick's, no cut */
     Room room;
     World world;           /* how the rooms connect */
     Actor actors[MAX_ACTORS];

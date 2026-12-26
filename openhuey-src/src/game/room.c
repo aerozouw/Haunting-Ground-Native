@@ -1,4 +1,5 @@
 #include "room.h"
+#include "sky.h"
 
 #include "../core/files.h"
 #include "../data/tex.h"
@@ -81,7 +82,8 @@ static int load_mesh_gltf(Room *r) {
     return ok;
 }
 
-static void load_textures(Room *r) {
+/* (their pixels left in sky, for sky_find; whoever has them then frees them) */
+static void load_textures(Room *r, SkyPixels *sky) {
     TexBank *bank = room_bank(r, PAC_TEXTURES, "textures.TEX");
     TexPixels px[TEXBANK_TOGETHER];   /* (at their own size: a texture pack's bigger) */
     int n = texbank_count(bank), i;
@@ -99,7 +101,7 @@ static void load_textures(Room *r) {
             texbank_info(bank, i, &w, &h, &psm);
             fprintf(stderr, "room %03X: texture %d: format %02X not decoded\n", r->id, i, psm);
         }
-        free(px[k].rgba);
+        sky[i] = (SkyPixels){px[k].rgba, px[k].w, px[k].h};
     }
     r->ntextures = n;
     texbank_free(bank);
@@ -642,6 +644,8 @@ int room_load(Room *r, int id) {
     char path[64];
     size_t size;
     const uint8_t *sec;
+    SkyPixels sky[ROOM_MAX_TEXTURES] = {{0}};
+    int i;
 
     room_free(r);
     pac_room_path(id, path, sizeof(path));
@@ -667,7 +671,7 @@ int room_load(Room *r, int id) {
         }
         render_mesh_upload(&r->gpu, r->mesh.v, r->mesh.nv);
     }
-    load_textures(r);
+    load_textures(r, sky);
     /* the effects' textures: groups 0 and 0x15 of the cache (RoomMgr_MakeCurrent) */
     sprites_group_bank(0, room_bank(r, PAC_TEXTURES, "textures.TEX"));
     sprites_group_bank(0x15, room_bank(r, PAC_TEXTURES2, "effects.TEX"));
@@ -675,6 +679,10 @@ int room_load(Room *r, int id) {
     navmesh_build(&r->nav, sec, size);
     sec = pac_section(&r->pac, PAC_NAV3, &size);
     navmesh_take_flags(&r->nav, sec, sec != NULL ? size : 0);
+    sky_find(r, sky, r->ntextures);
+    for (i = 0; i < r->ntextures; i++) {
+        free(sky[i].rgba);
+    }
     load_look(r);
     load_lights(r);
     load_doors(r);
@@ -698,6 +706,7 @@ void room_free(Room *r) {
     for (i = 0; i < r->ntextures; i++) {
         render_texture_free(r->textures[i]);
     }
+    sky_free();
     render_mesh_free(&r->gpu);
     render_mesh_free(&r->moving);
     for (i = 0; i < ROOM_DOORS; i++) {
@@ -840,6 +849,10 @@ void room_draw_begin(Room *r, Vec3 eye, Vec3 forward) {
 
         for (i = 0; i < n; i++) {
             /* (one that stays where it was made may be on a wall or the ground: over what is there) */
+            if (gRenderFree && sky_took_moving(i)) {   /* (painted on the sky) */
+                r->moving_d[i].count = 0;
+                continue;
+            }
             r->moving_d[i].over = r->mesh.dyn[i].billboard == 0 && r->mesh.dyn[i].parallax == 0 ? 2 : 0;
             nv = r->moving_d[i].first + r->moving_d[i].count > nv ? r->moving_d[i].first + r->moving_d[i].count : nv;
         }
@@ -849,13 +862,18 @@ void room_draw_begin(Room *r, Vec3 eye, Vec3 forward) {
 }
 
 void room_draw_layer(Room *r, const Mat4 *view_proj, int layer) {
-    int i;
+    const MeshDraw *d = r->mesh.d;
+    int i, nd = r->mesh.nd;
 
     if (r->id < 0) {
         return;
     }
     render_mesh_ps2_clip(1);   /* (the room's microprograms reject as the characters' do) */
-    draw_layer_runs(r, &r->gpu, r->mesh.v, view_proj, r->mesh.d, r->mesh.nd, layer);
+    if (gRenderFree) {
+        render_mesh_no_reject();   /* (from where the PS2 never looked: cut instead) */
+        d = sky_rest(r, &nd);
+    }
+    draw_layer_runs(r, &r->gpu, r->mesh.v, view_proj, d, nd, layer);
     draw_layer_runs(r, &r->moving, r->moving_v, view_proj, r->moving_d, r->nmoving, layer);
     if (layer == 1) {   /* (Doors_Draw: after the room's parts) */
         for (i = 0; i < ROOM_DOORS; i++) {
@@ -908,6 +926,177 @@ int room_floor_below(const Room *r, float x, float y, float z, float *out) {
         *out = best;
     }
     return found;
+}
+
+#define VEIL_MORE 0.3f
+
+/* where the ray from a along d (length 1) meets the triangle, either side of it; `most` if not sooner */
+static float ray_hit(Vec3 a, Vec3 d, Vec3 p, Vec3 q, Vec3 r, float most) {
+    Vec3 e1 = vec3_sub(q, p), e2 = vec3_sub(r, p), h = vec3_cross(d, e2), s = vec3_sub(a, p), k;
+    float det = vec3_dot(e1, h), u, v, t;
+
+    if (fabsf(det) < 1e-6f) {
+        return most;
+    }
+    u = vec3_dot(s, h) / det;
+    k = vec3_cross(s, e1);
+    v = vec3_dot(d, k) / det;
+    if (u < 0.0f || v < 0.0f || u + v > 1.0f) {
+        return most;
+    }
+    t = vec3_dot(e2, k) / det;
+    return t >= 0.0f && t < most ? t : most;
+}
+
+/* the solid, shown triangles of a mesh on the way of the rays */
+static float rays_hit(const RoomMesh *m, const uint32_t groups[8], const Mat4 *place, const Vec3 *from, int n, Vec3 d,
+                      Vec3 lo, Vec3 hi, float most) {
+    int i, k, j;
+
+    for (i = 0; i < m->nd; i++) {
+        const MeshDraw *w = &m->d[i];
+
+        if (w->part != MESH_SOLID || w->blend || w->additive || (w->group != 0 && !(groups[w->group >> 5] >> (w->group & 31) & 1))) {
+            continue;
+        }
+        for (k = w->first; k + 2 < w->first + w->count; k += 3) {
+            Vec3 p[3];
+
+            for (j = 0; j < 3; j++) {
+                p[j] = vec3(m->v[k + j].x, m->v[k + j].y, m->v[k + j].z);
+                if (place != NULL) {
+                    p[j] = mat4_point(place, p[j]);
+                }
+            }
+            if ((p[0].x < lo.x && p[1].x < lo.x && p[2].x < lo.x) || (p[0].x > hi.x && p[1].x > hi.x && p[2].x > hi.x) ||
+                (p[0].z < lo.z && p[1].z < lo.z && p[2].z < lo.z) || (p[0].z > hi.z && p[1].z > hi.z && p[2].z > hi.z) ||
+                (p[0].y < lo.y && p[1].y < lo.y && p[2].y < lo.y) || (p[0].y > hi.y && p[1].y > hi.y && p[2].y > hi.y)) {
+                continue;
+            }
+            for (j = 0; j < n; j++) {
+                most = ray_hit(from[j], d, p[0], p[1], p[2], most);
+            }
+        }
+    }
+    return most;
+}
+
+/* the way through door i while it isn't shut, hung with black as wide as its leaf (gRenderFree: what is
+ * behind a door is a bit of wall to be seen from the game's own shots, and from elsewhere holes and
+ * loose ends): its corners, and which way the room is; 0 if none is hung there. Only from the room's
+ * side - where most of what is walked on is -, `from` on it */
+static int door_veil(const Room *r, int i, Vec3 from, Vec3 q[4]) {
+    const RoomDoor *d = &r->doors[i];
+    RoomDoor shut = *d;
+    Vec3 lo = vec3(1e9f, 1e9f, 1e9f), hi = vec3(-1e9f, -1e9f, -1e9f), way, c;
+    float side = 0.0f;
+    Mat4 at;
+    int k, w;
+
+    if (!d->present || !d->shown || fabsf(d->swing) < 0.5f) {
+        return 0;
+    }
+    for (w = 0; w < d->mesh.nd; w++) {
+        const MeshDraw *m = &d->mesh.d[w];
+
+        for (k = m->first; m->part == MESH_SOLID && k < m->first + m->count; k++) {
+            const MeshVertex *v = &d->mesh.v[k];
+
+            lo = vec3(fminf(lo.x, v->x), fminf(lo.y, v->y), fminf(lo.z, v->z));
+            hi = vec3(fmaxf(hi.x, v->x), fmaxf(hi.y, v->y), fmaxf(hi.z, v->z));
+        }
+    }
+    if (hi.x - lo.x < 2.0f || hi.y - lo.y < 2.0f) {
+        return 0;
+    }
+    c.z = 0.5f * (lo.z + hi.z);
+    shut.swing = 0.0f;
+    at = door_matrix(&shut);
+    q[0] = mat4_point(&at, vec3(lo.x - VEIL_MORE, lo.y - VEIL_MORE, c.z));
+    q[1] = mat4_point(&at, vec3(hi.x + VEIL_MORE, lo.y - VEIL_MORE, c.z));
+    q[2] = mat4_point(&at, vec3(hi.x + VEIL_MORE, hi.y + VEIL_MORE, c.z));
+    q[3] = mat4_point(&at, vec3(lo.x - VEIL_MORE, hi.y + VEIL_MORE, c.z));
+    way = vec3_cross(vec3_sub(q[1], q[0]), vec3_sub(q[3], q[0]));
+    for (k = 0; k < r->nav.ntris; k++) {
+        const NavTri *t = &r->nav.tris[k];
+        Vec3 n = vec3_cross(vec3_sub(t->v[1], t->v[0]), vec3_sub(t->v[2], t->v[0]));
+
+        c = vec3_scale(vec3_add(vec3_add(t->v[0], t->v[1]), t->v[2]), 1.0f / 3.0f);
+        side += (vec3_dot(way, vec3_sub(c, q[0])) > 0.0f ? 1.0f : -1.0f) * vec3_len(n);
+    }
+    return side * vec3_dot(way, vec3_sub(from, q[0])) > 0.0f;
+}
+
+void room_draw_veils(const Room *r, const Mat4 *view_proj, Vec3 eye) {
+    static const uint32_t all[8] = {~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u};
+    static const int kAt[6] = {0, 1, 2, 0, 2, 3};
+    static GpuMesh g;
+    MeshVertex v[ROOM_DOORS * 6] = {{0}};
+    MeshDraw d = {0};
+    Vec3 q[4];
+    int i, k, n = 0;
+
+    for (i = 0; r->id >= 0 && i < ROOM_DOORS; i++) {
+        if (door_veil(r, i, eye, q)) {
+            for (k = 0; k < 6; k++, n++) {
+                v[n].x = q[kAt[k]].x;
+                v[n].y = q[kAt[k]].y;
+                v[n].z = q[kAt[k]].z;
+                v[n].rgba[3] = 128;
+            }
+        }
+    }
+    if (n == 0) {
+        return;
+    }
+    d.count = n;
+    d.texture = -1;
+    d.part = MESH_SOLID;
+    render_mesh_stream(&g, v, n);
+    render_fog_after(1);   /* (black, not the fog's colour) */
+    render_mesh_ps2_clip(1);
+    render_mesh_no_reject();
+    render_mesh_corners(v);
+    render_mesh(&g, view_proj, &d, 1, NULL, 0, all);
+    render_mesh_ps2_clip(0);
+}
+
+float room_reach(const Room *r, Vec3 a, Vec3 b, float radius) {
+    const float whole = vec3_len(vec3_sub(b, a));
+    float most = whole + radius;
+    Vec3 d, side, up, from[5], lo, hi, q[4];
+    int i;
+
+    if (whole < 1e-4f) {
+        return 0.0f;
+    }
+    if (r->id < 0) {
+        return whole;
+    }
+    d = vec3_scale(vec3_sub(b, a), 1.0f / whole);
+    side = fabsf(d.y) < 0.9f ? vec3_cross(d, vec3(0, 1, 0)) : vec3_cross(d, vec3(1, 0, 0));
+    side = vec3_scale(side, radius / vec3_len(side));
+    up = vec3_cross(side, d);
+    from[0] = a;
+    from[1] = vec3_add(a, side);
+    from[2] = vec3_sub(a, side);
+    from[3] = vec3_add(a, up);
+    from[4] = vec3_sub(a, up);
+    lo = vec3(fminf(a.x, b.x) - 2 * radius, fminf(a.y, b.y) - 2 * radius, fminf(a.z, b.z) - 2 * radius);
+    hi = vec3(fmaxf(a.x, b.x) + 2 * radius, fmaxf(a.y, b.y) + 2 * radius, fmaxf(a.z, b.z) + 2 * radius);
+    most = rays_hit(&r->mesh, r->groups, NULL, from, 5, d, lo, hi, most);
+    for (i = 0; i < ROOM_DOORS; i++) {
+        if (r->doors[i].present && r->doors[i].shown) {
+            Mat4 place = door_matrix(&r->doors[i]);
+
+            most = rays_hit(&r->doors[i].mesh, r->doors[i].groups, &place, from, 5, d, lo, hi, most);
+        }
+        if (door_veil(r, i, a, q)) {
+            most = ray_hit(a, d, q[0], q[1], q[2], most);
+            most = ray_hit(a, d, q[0], q[2], q[3], most);
+        }
+    }
+    return fmaxf(0.0f, most - radius);
 }
 
 /* ---- the open doors' light (src/game/lights.c DoorShadow_*, Shadow_BlockerVolumes; doors.c

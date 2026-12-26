@@ -42,6 +42,9 @@ typedef struct RenderSettings {
     int32_t fxaa;            /* edges smoothed on the finished picture (cheaper than msaa) */
     float sharpen;           /* 0 off .. 1: the finished picture sharpened; drawn below the window's size
                               * (scale < 1), brought up to it by Qualcomm's SGSR instead of smoothly */
+    int32_t third_person;    /* the view from behind Fiona's shoulder, not the game's shots (scripts/shoulder.fs) */
+    float third_distance;    /* ... how far behind her (room units) */
+    float look_speed;        /* ... how fast a finger turns it: 1 as made */
     int32_t sharp_tex;       /* textures (and the 2D's pictures) drawn larger than they are: bicubic, crisp */
     int32_t ssao;            /* ambient occlusion */
     float ssao_radius;       /* room units */
@@ -160,6 +163,8 @@ void render_mesh_tint(float r, float g, float b, float a);
  * the PS2's clip volume (the near and far planes, the GS's drawing space round the screen) not
  * drawn at all, not cut at the screen (on for the draws until turned off) */
 void render_mesh_ps2_clip(int on);
+/* ... on, but no triangle left out by it (gRenderFree) */
+void render_mesh_no_reject(void);
 /* how much bigger the projection is than the camera's own angle makes it (a scene between its
  * bars: engine_proj; else 1): the clip bands are the PS2 picture's, not the screen's */
 void render_zoom(float zoom);
@@ -176,12 +181,17 @@ void render_mesh_sprites(void);
  * few lines (no characters' shadows on it); ROOM_CUT: its triangles rejected and cut to the screen here */
 enum { ROOM_SPLIT = 1, ROOM_LATE = 2, ROOM_PLAIN = 4, ROOM_CUT = 8 };
 extern int gRoomWay;
+/* the view isn't one of the game's own shots but one that goes anywhere (a mod's camera, the one over
+ * Fiona's shoulder): the room's triangles reaching behind it are cut, not left out whole as the PS2
+ * did, and its depth of field - set for the shots - is off */
+extern int gRenderFree;
 unsigned int render_gl_error(void);   /* the last one the GL has to tell (0 none) */
 extern int gRenderKept;   /* the triangles sent, of the room and the rest */
 extern void (*gRenderTrace)(int draw);   /* called after each solid draw of a room's (NULL: not) */
 /* what is drawn from now on is drawn after the room's fog (the original's layers: Fog_Draw's 9 or
  * $21), which then leaves it unfogged */
 void render_fog_after(int on);
+void render_unfogged(float part);   /* (part of the way: 1 as after it, 0 fogged in full) */
 /* draw a mesh's draws; textures[i] for texture index i; groups: bit g shows group g (0 always) */
 void render_mesh(const GpuMesh *g, const Mat4 *mvp, const MeshDraw *d, int nd, const GpuTexture *textures,
                  int ntextures, const uint32_t groups[8]);

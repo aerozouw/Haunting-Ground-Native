@@ -138,6 +138,11 @@ void room_draw_layer(Room *r, const Mat4 *view_proj, int layer);
 int room_lights_at(const Room *r, Vec3 pos, int out[3]);
 /* ... of those reaching nav triangle `tri` (-1: light 0 alone - Lights_ShadowLights) */
 int room_lights_on(const Room *r, int tri, Vec3 pos, int out[3]);
+/* the open doors' ways hung with black, seen from the room's side (gRenderFree) */
+void room_draw_veils(const Room *r, const Mat4 *view_proj, Vec3 eye);
+/* how far from a toward b a ball that big goes before the room's solid parts or its doors stop it (the
+ * camera behind Fiona) */
+float room_reach(const Room *r, Vec3 a, Vec3 b, float radius);
 int room_floor_below(const Room *r, float x, float y, float z, float *out);
 
 /* ---- the open doors' light (src/game/lights.c, src/game/doors.c Door_Draw) ---- */

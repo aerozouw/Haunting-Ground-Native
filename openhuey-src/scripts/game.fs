@@ -45,6 +45,7 @@ debug:label-spawn constant room-label   \ (debug: the room's name top right)
 
 \ the title, the opening movie, then a new game (opening.fs; without a window, the new game at once)
 opening:opening-spawn constant opening
+shoulder:shoulder-spawn constant shoulder   \ (last: after the game's own camera has its frame)
 : start-headless ( -- )  hidden? if  opening:new-game  then ;   \ (no window - tests, screenshots: the
 start-headless                                                 \ new game at once, ahead of the tests' messages)
 

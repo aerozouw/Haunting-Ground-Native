@@ -2,6 +2,7 @@
  *
  *   left half      a stick where the finger lands (walk); its place shown while held
  *   right half     the buttons, each showing what it does; a tap beside them is the action
+ *                  a push there turns the view, while it is the one over her shoulder
  *   the paw        Hewie: a tap is R3 (stay / come), a push from it the right stick's gesture
  *
  * Playing is what is taken to go on: the play buttons are there unless a screen of the game's says,
@@ -19,6 +20,9 @@ void touch_event(const SDL_Event *e, Input *in);
 /* the fingers' held keys added to the pad's, and the stick */
 void touch_poll(Input *in, bool *held);
 void touch_draw(int w, int h);
+/* how far fingers went beside the buttons - or from one held, the run's say - since last asked, in
+ * screen heights: looking about (scripts/shoulder.fs) */
+void touch_look(float *dx, float *dy);
 /* a tick begins (what the scripts told lasts by ticks: a slow or a waiting picture forgets nothing);
  * paused: the game held, a menu up */
 void touch_ticked(int paused);

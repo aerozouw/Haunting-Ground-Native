@@ -17,6 +17,9 @@ T{ in-play state-flag-set  now-told  play?  in-play state-flag-clear -> -1 }T
 testing nothing told at all: all of hers
 T{ touch-forget  play?  key: F touch-shows? -> -1 -1 }T
 
+testing the view's button, for her alone: not on a screen of the game's
+T{ touch-forget  key: F14 touch-shows?  list-buttons touch-menu  key: F14 touch-shows? -> -1 0 }T
+
 testing a message to read leaves her buttons; a choice has its own
 T{ touch-forget  act? -> -1 }T
 T{ list-buttons touch-menu  key: X touch-shows?  key: V touch-shows?  key: Down touch-shows?  act? -> -1 -1 -1 0 }T

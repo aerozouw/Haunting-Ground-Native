@@ -31,6 +31,7 @@ static const TouchButton kButtons[] = {
     {IN_PLAY, ICON_PAW, -0.44f, 0.36f, 0.075f, SDL_SCANCODE_F, CAN_COMMAND},   /* R3 and the right stick */
     {IN_PLAY, ICON_BAG, -0.13f, 0.12f, 0.070f, SDL_SCANCODE_TAB, 0},           /* select: the menu */
     {IN_PLAY, ICON_PAUSE, 0.13f, 0.12f, 0.065f, SDL_SCANCODE_RETURN, 0},       /* start */
+    {IN_PLAY, ICON_VIEW, 0.30f, 0.12f, 0.065f, SDL_SCANCODE_F14, 0},           /* over her shoulder, or the game's shots */
 
     {IN_MENU, ICON_YES, -0.20f, 0.74f, 0.105f, SDL_SCANCODE_X, MENU_OK},
     {IN_MENU, ICON_YES, -0.20f, 0.74f, 0.105f, SDL_SCANCODE_C, MENU_ACT},
@@ -131,6 +132,7 @@ static int icon_of(const TouchButton *b) {
 #define STICK_DEAD 0.2f
 #define STICK_KEY 0.5f
 #define SWIPE 0.09f          /* (this far: pushed that way) */
+#define STILL 0.025f         /* (no further: a tap, where a push turns the view) */
 #define FAN 0.19f            /* (Hewie's commands: this far from the paw) */
 #define TAP_NS 300000000ull
 
@@ -148,6 +150,13 @@ static int sSeen;
 static float sAspect = 16.0f / 9.0f;
 static bool sTapped[SDL_SCANCODE_COUNT];   /* (a tap's key held one frame, for the scripts that ask what is held) */
 static bool sWas[4];
+static float sLook[2];
+
+void touch_look(float *dx, float *dy) {
+    *dx = sLook[0];
+    *dy = sLook[1];
+    sLook[0] = sLook[1] = 0.0f;
+}
 
 void touch_open(void) {
     memset(sFinger, 0, sizeof(sFinger));
@@ -238,6 +247,10 @@ void touch_event(const SDL_Event *e, Input *in) {
     if (f == NULL) {
         return;
     }
+    if ((f->kind == LOOSE || f->kind == BUTTON) && where() == IN_PLAY) {
+        sLook[0] += x - f->x;
+        sLook[1] += y - f->y;
+    }
     f->x = x;
     f->y = y;
     if (e->type == SDL_EVENT_FINGER_UP) {
@@ -246,7 +259,8 @@ void touch_event(const SDL_Event *e, Input *in) {
 
         if (f->kind == COMMAND) {
             k = way < 0 ? SDL_SCANCODE_F : kCommands[way].key;
-        } else if (f->kind == LOOSE && where() == IN_PLAY && way < 0 && SDL_GetTicksNS() - f->at < TAP_NS) {
+        } else if (f->kind == LOOSE && where() == IN_PLAY && SDL_GetTicksNS() - f->at < TAP_NS &&
+                   hypotf(x - f->x0, y - f->y0) < (gRender.third_person ? STILL : SWIPE)) {
             k = SDL_SCANCODE_C;
         }
         if (k != SDL_SCANCODE_UNKNOWN) {
@@ -410,7 +424,7 @@ void touch_draw(int w, int h) {
         for (k = 0; k < 10; k++) {
             down |= (sFinger[k].kind == BUTTON || sFinger[k].kind == COMMAND) && sFinger[k].button == i;
         }
-        button(which, x, y, r, down, b->icon == ICON_HAND && sNear.left > 0 && sNear.what != NEAR_NOTHING, down ? 1 : faint);
+        button(which, x, y, r, down, (b->icon == ICON_HAND && sNear.left > 0 && sNear.what != NEAR_NOTHING) || (b->icon == ICON_VIEW && gRender.third_person), down ? 1 : faint);
     }
     if (commanding != NULL) {   /* Hewie's commands round the paw, the one pushed at lit */
         const TouchButton *b = &kButtons[commanding->button];

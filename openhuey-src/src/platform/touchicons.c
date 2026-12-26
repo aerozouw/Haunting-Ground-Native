@@ -150,6 +150,14 @@ static const Shape kIcons[ICON_COUNT][MOST] = {
         {ARC, {0.0f, 0.04f, 0.42f, 0.075f, 0.0f, 270.0f}},
         {TRI, {-0.02f, -0.62f, -0.02f, -0.14f, 0.34f, -0.38f, 0.040f}},
     },
+    [ICON_VIEW] = {   /* a camera, and her before it from behind */
+        {BOX, {-0.20f, -0.02f, 0.44f, 0.32f, 0.10f, 0.0f}},
+        {TRI, {0.30f, 0.00f, 0.62f, -0.22f, 0.62f, 0.22f, 0.060f}},
+        {OVAL, {-0.38f, -0.48f, 0.19f, 0.19f, 0.0f}},
+        {OVAL, {0.02f, -0.48f, 0.19f, 0.19f, 0.0f}},
+        {CUT + OVAL, {-0.20f, -0.09f, 0.095f, 0.095f, 0.0f}},
+        {CUT + LINE, {-0.20f, 0.13f, -0.20f, 0.18f, 0.115f, 0.150f}},
+    },
     [ICON_GEAR] = {
         {BOX, {0.0f, 0.0f, 0.11f, 0.62f, 0.05f, 0.0f}},
         {BOX, {0.0f, 0.0f, 0.11f, 0.62f, 0.05f, 60.0f}},

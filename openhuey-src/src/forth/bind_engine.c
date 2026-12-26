@@ -1084,7 +1084,8 @@ PRIM(p_cam_track) { camdir_track(&gCamDir); }
 static struct {
     Camera cam;
     int on;
-} sModCam = {{{0, 0, 0}, 0, 0, 1.0471976f, 5.0f, 20000.0f, 1.0f, 0.0f}, 0};
+    int moves;   /* this tick's is the last one's, moved: pictures may be made between (main.c keep_tick) */
+} sModCam = {{{0, 0, 0}, 0, 0, 1.0471976f, 5.0f, 20000.0f, 1.0f, 0.0f}, 0, 0};
 static int mod_camera_has(void) { return sModCam.on && !gCamDir.event && !gCamDir.scene; }
 PRIM(p_mod_camera) { PUSH(&sModCam.cam); }   /* ( -- addr ) the mods' camera (cam.x cam.yaw cam.fov ...: set it) */
 PRIM(p_mod_camera_set) {   /* ( on -- ) the mods' camera on (from the camera as it is now) or off */
@@ -1096,6 +1097,7 @@ PRIM(p_mod_camera_set) {   /* ( on -- ) the mods' camera on (from the camera as 
     sModCam.on = on;
 }
 PRIM(p_mod_camera_has) { PUSH(mod_camera_has() ? -1 : 0); }   /* ( -- flag ) it has the camera now */
+PRIM(p_mod_camera_moves) { sModCam.moves = 1; }   /* ( -- ) this tick it moved on from where it was, however fast: no cut */
 PRIM(p_mouse_capture) { platform_mouse_capture((int)POP()); }   /* ( on -- ) the mouse held: its motion all look */
 PRIM(p_cam_update) {   /* ( -- ) the camera placed, and the engine's camera made the director's */
     camdir_update(&gCamDir);
@@ -1118,6 +1120,12 @@ static Vec3 fpop3(Forth *f) {
     float z = (float)FPOP(), y = (float)FPOP(), x = (float)FPOP();
 
     return vec3(x, y, z);
+}
+PRIM(p_room_reach) {   /* ( F: ax ay az bx by bz r -- far ) how far from a toward b a ball that big gets */
+    float r = (float)FPOP();
+    Vec3 b = fpop3(f), a = fpop3(f);
+
+    FPUSH(room_reach(&gEngine.room, a, b, r));
 }
 PRIM(p_flicker_new) {   /* ( slow F: x y z -- p ) a flickering sprite (-1: none) */
     Vec3 at = fpop3(f);
@@ -3695,6 +3703,7 @@ void engine_tick(Engine *e) {
         }
     }
     was_still = e->still;
+    sModCam.moves = 0;
     hactor_frame(e->forth);
     for (i = 0; was_still == 2 && e->still == 2 && i < MAX_ACTORS; i++) {
         if (there[i] && e->actors[i].used) {
@@ -3712,8 +3721,10 @@ void engine_tick(Engine *e) {
     }
     particles_tick(e->camera.pos);   /* (the effects' sprites move) */
     rumble_tick();
+    e->free_view = 0;
     if (!cutscene_camera(&e->camera) && mod_camera_has()) {   /* a cutscene's shot with the camera in it has it; else a mod's */
         e->camera = sModCam.cam;
+        e->free_view = 1 + sModCam.moves;
     }
     camdir_shake(&gCamDir, &e->camera);   /* (shaken, whoever placed it) */
     room_tick(&e->room);
@@ -4261,7 +4272,7 @@ void bind_engine(Forth *f) {
         {"motion!", p_motion_store, "( id motion-id -- )"}, {"has-motion?", p_has_motion, "( id motion-id -- flag )"}, {"motion-play", p_motion_play, "( id motion-id blend flags -- )"}, {"motion-entry", p_motion_entry, "( id motion-id -- blend pose flags )"}, {"motion-index", p_motion_index, "( id motion-id -- i | -1 )"}, {"motion-variant", p_motion_variant, "( id motion-id -- )"}, {"motion-events", p_motion_events, "( id layer dt loop -- bits )"},
         {"motion-table", p_motion_table, "( id addr len -- )"}, {"exe-table", p_exe_table, "( addr len -- addr n | 0 0 )"}, {"root-delta", p_root_delta, "( id -- ) ( F: -- F: turn dx dy dz )"}, {"bone-pos", p_bone_pos, "( id bone -- ) ( F: -- F: x y z )"}, {"bone-point", p_bone_point, "( id bone -- ) ( F: ox oy oz -- F: x y z )"}, {"foot-down?", p_foot_down, "( id foot -- flag )"}, {"dog-legs", p_dog_legs, "( id on -- )"}, {"human-legs", p_human_legs, "( id right left -- )"}, {"legs-fit", p_legs_fit, "( id tri mask plant -- ) ( F: back front -- )"}, {"lorenzo-chair", p_lorenzo_chair, "( id on -- )"}, {"chair-fit", p_chair_fit, "( id tri mask -- ) ( F: front back pitch yaw -- )"}, {"chair-rises", p_chair_rises, "( id -- ) ( F: body front -- )"}, {"head-bones", p_head_bones, "( id head neck -- )"}, {"head-turn", p_head_turn, "( id -- ) ( F: pitch yaw -- )"}, {"legs-height", p_legs_height, "( id -- ) ( F: -- F: y )"}, {"motion-track", p_motion_track, "( id code prev? -- flag ) ( F: -- F: a b c )"}, {"motion-track-by", p_motion_track_by, "( id code prev? -- flag ) ( F: dt -- F: a b c )"}, {"foot-at", p_foot_at, "( id left? -- down? ) ( F: dt -- F: x y z )"}, {"motion-overlay", p_motion_overlay, "( id motion-id -- )"}, {"turns-clear", p_turns_clear, "( id -- )"}, {"turn+", p_turn_add, "( id bone -- ) ( F: pitch yaw -- )"}, {"bone-count", p_bone_count, "( id -- n )"}, {"bone-named", p_bone_named, "( id addr len -- bone )"}, {"bone-parent", p_bone_parent, "( id bone -- parent )"}, {"bone-rest", p_bone_rest, "( id bone -- ) ( F: -- rx ry rz )"}, {"bone-set", p_bone_set, "( id bone -- ) ( F: rx ry rz -- )"}, {"bone-free", p_bone_free, "( id bone -- )"}, {"bones-free", p_bones_free, "( id -- )"}, {"motion@", p_motion_fetch, "( id -- motion-id | -1 )"}, {"motion-done?", p_motion_done, "( id -- flag )"},
         {"motion-frames", p_motion_frames, "( id -- frames )"}, {".motions", p_motions, "( id -- )"},
-        {"rumble", p_rumble, "( channel strength frames -- )"}, {"rumble-buzz", p_rumble_buzz, "( channel on frames -- )"}, {"rumble-swell", p_rumble_swell, "( channel from to frames -- )"}, {"rumble-sequence-clear", p_rumble_seq_clear, "( -- )"}, {"rumble-step", p_rumble_seq_add, "( small? from to frames -- )"}, {"rumble-now", p_rumble_now, "( -- small? large )"}, {"rumble-allowed!", p_rumble_allow, "( flag -- )"}, {"game-volume!", p_game_volume, "( F: v -- )"}, {"world-volume!", p_world_volume, "( F: v -- )"}, {"world-volume", p_world_volume_q, "( F: -- v )"}, {"pad-stick", p_pad_stick, "( F: -- x y )"}, {"key-down?", p_key_down, "( key -- flag )"}, {"key-hold", p_key_hold, "( scancode flag -- )"}, {"controls", p_controls, "( -- n )"}, {"control-key", p_control_key, "( i -- scancode )"}, {"control-binding", p_control_binding, "( i which -- scancode )"}, {"control-bind", p_control_bind, "( scancode i which -- )"}, {"controls-reset", p_controls_reset, "( -- )"}, {"control-bind-next", p_control_bind_next, "( i -- )"}, {"control-waiting", p_control_waiting, "( -- i )"}, {"key-name", p_key_name, "( scancode -- addr len )"}, {"mod-camera", p_mod_camera, "( -- addr )"}, {"mod-camera!", p_mod_camera_set, "( on -- )"}, {"mod-camera?", p_mod_camera_has, "( -- flag )"}, {"mouse-capture", p_mouse_capture, "( on -- )"}, {"art-picture", p_art_picture, "( picture group -- h flag )"}, {"thumbnail", p_thumbnail, "( movie group -- flag )"}, {"alone", p_alone, "( id -- )"}, {"cam-keep", p_cam_keep, "( -- )"}, {"cam-kept", p_cam_kept, "( -- )"}, {"key-push", p_key_push, "( scancode -- )"}, {"key-pressed?", p_key_pressed, "( key -- flag )"}, {"mouse-dx", p_mouse_dx, "( F: -- F: dx )"},
+        {"rumble", p_rumble, "( channel strength frames -- )"}, {"rumble-buzz", p_rumble_buzz, "( channel on frames -- )"}, {"rumble-swell", p_rumble_swell, "( channel from to frames -- )"}, {"rumble-sequence-clear", p_rumble_seq_clear, "( -- )"}, {"rumble-step", p_rumble_seq_add, "( small? from to frames -- )"}, {"rumble-now", p_rumble_now, "( -- small? large )"}, {"rumble-allowed!", p_rumble_allow, "( flag -- )"}, {"game-volume!", p_game_volume, "( F: v -- )"}, {"world-volume!", p_world_volume, "( F: v -- )"}, {"world-volume", p_world_volume_q, "( F: -- v )"}, {"pad-stick", p_pad_stick, "( F: -- x y )"}, {"key-down?", p_key_down, "( key -- flag )"}, {"key-hold", p_key_hold, "( scancode flag -- )"}, {"controls", p_controls, "( -- n )"}, {"control-key", p_control_key, "( i -- scancode )"}, {"control-binding", p_control_binding, "( i which -- scancode )"}, {"control-bind", p_control_bind, "( scancode i which -- )"}, {"controls-reset", p_controls_reset, "( -- )"}, {"control-bind-next", p_control_bind_next, "( i -- )"}, {"control-waiting", p_control_waiting, "( -- i )"}, {"key-name", p_key_name, "( scancode -- addr len )"}, {"mod-camera", p_mod_camera, "( -- addr )"}, {"mod-camera!", p_mod_camera_set, "( on -- )"}, {"mod-camera?", p_mod_camera_has, "( -- flag )"}, {"mod-camera-moves", p_mod_camera_moves, "( -- )"}, {"room-reach", p_room_reach, "( F: ax ay az bx by bz r -- far )"}, {"mouse-capture", p_mouse_capture, "( on -- )"}, {"art-picture", p_art_picture, "( picture group -- h flag )"}, {"thumbnail", p_thumbnail, "( movie group -- flag )"}, {"alone", p_alone, "( id -- )"}, {"cam-keep", p_cam_keep, "( -- )"}, {"cam-kept", p_cam_kept, "( -- )"}, {"key-push", p_key_push, "( scancode -- )"}, {"key-pressed?", p_key_pressed, "( key -- flag )"}, {"mouse-dx", p_mouse_dx, "( F: -- F: dx )"},
         {"mouse-dy", p_mouse_dy, "( F: -- F: dy )"}, {"freecam?", p_freecam, "( -- flag )"}, {"freecam!", p_freecam_set, "( on -- )"}, {"mouse-down?", p_mouse_down, "( button -- flag )"},
         {"on-tick", p_on_tick, "( xt -- )"}, {"off-tick", p_off_tick, "( xt -- )"}, {"ticks", p_ticks, "( -- ticks )"}, {"dt", p_dt, "( F: -- F: seconds )"},
         {"on-draw", p_on_draw, "( xt -- )"}, {"off-draw", p_off_draw, "( xt -- )"}, {"pen-color", p_pen_color, "( rgba -- )"},
@@ -4385,6 +4396,9 @@ void bind_engine(Forth *f) {
     field(f, "gfx.fullscreen", offsetof(RenderSettings, fullscreen));
     field(f, "gfx.fxaa", offsetof(RenderSettings, fxaa));
     field(f, "gfx.sharpen", offsetof(RenderSettings, sharpen));
+    field(f, "gfx.third-person", offsetof(RenderSettings, third_person));
+    field(f, "gfx.third-distance", offsetof(RenderSettings, third_distance));
+    field(f, "gfx.look-speed", offsetof(RenderSettings, look_speed));
     field(f, "gfx.sharp-textures", offsetof(RenderSettings, sharp_tex));
     forth_set_current(f, saved);
 }

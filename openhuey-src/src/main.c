@@ -25,6 +25,7 @@
  * (only after a tick: the picture is 30 frames a second too). */
 #include "core/files.h"
 #include "forth.h"
+#include "game/sky.h"
 #include "game/engine.h"
 #include "game/cutscene.h"
 #include "game/particles.h"
@@ -68,6 +69,14 @@ static void p_touch_menu(Forth *f, Word *w) { (void)w; touch_menu((int)forth_pop
 static void p_touch_near(Forth *f, Word *w) { (void)w; touch_near((int)forth_pop(f)); }   /* ( what -- ) what the action button does here */
 static void p_touch_can(Forth *f, Word *w) { (void)w; touch_can((int)forth_pop(f)); }     /* ( bits -- ) what else she can do now */
 static void p_touch_shows(Forth *f, Word *w) { (void)w; forth_push(f, touch_shows((SDL_Scancode)forth_pop(f)) ? -1 : 0); }   /* ( key -- flag ) (tests) a button for it is there */
+static void p_touch_look(Forth *f, Word *w) {   /* ( F: -- dx dy ) how far fingers went to look about since last asked (screen heights) */
+    float dx, dy;
+
+    (void)w;
+    touch_look(&dx, &dy);
+    forth_fpush(f, dx);
+    forth_fpush(f, dy);
+}
 static void p_touch_forget(Forth *f, Word *w) { (void)f; (void)w; touch_forget(); }   /* ( -- ) (tests) nothing told yet */
 
 static void p_error_count(Forth *f, Word *w) {   /* ( -- n ) errors raised (not in `catch`) so far */
@@ -704,6 +713,11 @@ static void draw_layer(Engine *e, const Mat4 *vp, const Mat4 *view, int layer) {
     int i;
 
     render_fog_after(fog_after(layer));
+    if (layer == 0 && gRenderFree) {
+        sky_draw(&e->room, vp, e->camera.pos);
+        room_draw_veils(&e->room, vp, e->camera.pos);
+        render_fog_after(fog_after(layer));
+    }
     if (layer != 1 || !(gRoomWay & ROOM_LATE)) {
         room_draw_layer(&e->room, vp, layer);
     }
@@ -746,8 +760,9 @@ static void keep_tick(Engine *e) {
     far = vec3_len(vec3_sub(c->pos, sView[0].pos));
     turn = fabsf(turned(sView[0].yaw, c->yaw)) + fabsf(turned(sView[0].pitch, c->pitch)) +
            fabsf(turned(sView[0].roll, c->roll)) + fabsf(c->fov - sView[0].fov);
-    sViewSteady = sKept != 0 && c->up == sView[0].up && far <= fmaxf(CUT_FAR, sViewMoved[0] * CUT_MORE) &&
-                  turn <= fmaxf(CUT_TURN, sViewMoved[1] * CUT_MORE);
+    sViewSteady = e->free_view == 2 ||   /* (its scripts say so) */
+                  (sKept != 0 && c->up == sView[0].up && far <= fmaxf(CUT_FAR, sViewMoved[0] * CUT_MORE) &&
+                  turn <= fmaxf(CUT_TURN, sViewMoved[1] * CUT_MORE));
     sViewMoved[0] = sViewSteady ? far : 0.0f;
     sViewMoved[1] = sViewSteady ? turn : 0.0f;
     sKept++;
@@ -1051,6 +1066,7 @@ static void p_check_total(Forth *f, Word *w) {
 static void draw(Engine *e) {
     Mat4 proj, view, vp;
     RoomView rv = {0};
+    const float zfar = e->camera.zfar;
     int i, layer;
 
     platform_size(&e->width, &e->height);
@@ -1070,6 +1086,10 @@ static void draw(Engine *e) {
     }
     render_shadows_end();
     render_begin(e->width, e->height, e->clear);
+    gRenderFree = e->free_view != 0;
+    if (gRenderFree) {   /* (as far as the sky, for this picture: the game's shots end at 2000) */
+        e->camera.zfar = SKY_FAR;
+    }
     proj = engine_proj(e);
     render_zoom(engine_zoom(e));
     view = camera_view(&e->camera);
@@ -1170,6 +1190,7 @@ the_2d:
     platform_swap();
     sShownAt = SDL_GetTicksNS();
     touch_shown();
+    e->camera.zfar = zfar;
 }
 
 /* the game's Forth and its scripts (game.fs spawns the actors: the title first) */
@@ -1221,6 +1242,7 @@ static void start_scripts(Engine *e, int hidden) {
     forth_set_effect(e->forth, forth_prim(e->forth, "touch-near", p_touch_near), "( what -- )");
     forth_set_effect(e->forth, forth_prim(e->forth, "touch-can", p_touch_can), "( bits -- )");
     forth_set_effect(e->forth, forth_prim(e->forth, "touch-shows?", p_touch_shows), "( key -- flag )");
+    forth_set_effect(e->forth, forth_prim(e->forth, "touch-look", p_touch_look), "( F: -- dx dy )");
     forth_set_effect(e->forth, forth_prim(e->forth, "touch-forget", p_touch_forget), "( -- )");
     forth_set_effect(e->forth, forth_prim(e->forth, "check-view", p_check_view), "( -- )");
     forth_set_effect(e->forth, forth_prim(e->forth, "check-state", p_check_state), "( -- n )");

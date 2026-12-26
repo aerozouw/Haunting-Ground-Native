@@ -460,7 +460,8 @@ public class MainActivity extends Activity {
 
     /* ---- the settings: a page of its own over the start, a row for each, its choices in a line ---- */
 
-    private static final float[] SCALES = {0.5f, 0.67f, 0.75f, 0.85f, 1.0f}, TEXTURES = {1, 2, 4, 8, 16}, SHARP = {0, 0.35f, 0.65f, 1.0f};
+    private static final float[] SCALES = {0.5f, 0.67f, 0.75f, 0.85f, 1.0f}, TEXTURES = {1, 2, 4, 8, 16}, SHARP = {0, 0.35f, 0.65f, 1.0f},
+            BEHIND = {12, 17, 24}, LOOK = {0.6f, 1.0f, 1.6f};
     private static final float SSAA = 1.5f;
 
     private void settingsPage() {
@@ -505,9 +506,16 @@ public class MainActivity extends Activity {
         fullScreen(d.getWindow());
     }
 
-    /** The picture: the game's own settings file (scripts/graphics.fs writes and reads the same). */
+    /** The view and the picture: the game's own settings file (scripts/graphics.fs writes and reads the same). */
     private void graphics(LinearLayout list) {
         final Graphics g = new Graphics(new File(getExternalFilesDir(null), "user/graphics.fs"));
+        section(list, "Camera");
+        choice(list, "View", "Also switched in the game, by the camera button at the top left", new String[] {"Original", "Third person"},
+                g.get("third-person", 0) != 0 ? 1 : 0, i -> g.set("third-person", i == 1));
+        choice(list, "Third person distance", "How far behind Fiona", new String[] {"Close", "Medium", "Far"},
+                nearest(BEHIND, g.get("third-distance", BEHIND[1])), i -> g.set("third-distance", BEHIND[i]));
+        choice(list, "Look speed", "Drag on the right side of the screen to look around", new String[] {"Slow", "Normal", "Fast"},
+                nearest(LOOK, g.get("look-speed", LOOK[1])), i -> g.set("look-speed", LOOK[i]));
         section(list, "Graphics");
         choice(list, "Frame rate", "30 fps keeps the phone cooler", new String[] {"30 fps", "60 fps"}, smooth() ? 1 : 0,
                 i -> settings().edit().putBoolean("smooth", i == 1).apply());

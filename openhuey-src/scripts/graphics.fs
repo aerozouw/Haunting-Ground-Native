@@ -204,6 +204,9 @@ defer save-graphics ( -- )
 
 PRIVATE>
 
+\ the settings as they are, kept (a choice made in play: shoulder.fs) - not in a test
+: keep-settings ( -- )  testing? 0= if  save-graphics  then ;
+
 \ ---- the items ----
 s" Preset: as on the PS2"  ' look-original  action 0 0 0 item
 s" Preset: enhanced"       ' look-enhanced  action 0 0 0 item
@@ -216,6 +219,9 @@ s" Resolution scale" ' gfx.scale number 500 2000 50 item   \ (past 1: the whole 
 s" Sharpening"      ' gfx.sharpen number 0 1000 100 item   \ (below 1 of the resolution: SGSR's upscaling)
 s" Sharp textures"  ' gfx.sharp-textures flag 0 1 0 item
 s" Texture filter"  ' gfx.anisotropy number 1000 16000 1000 item
+s" View from behind Fiona" ' gfx.third-person flag 0 1 0 item   \ (shoulder.fs)
+s"   distance"      ' gfx.third-distance number 8000 40000 1000 item
+s"   turning speed" ' gfx.look-speed number 200 3000 100 item
 s" Room's own fog"   ' gfx.room-fog flag 0 1 0 item
 s" Room's own tint"  ' gfx.room-tint flag 0 1 0 item
 s" Room's own bloom" ' gfx.room-bloom flag 0 1 0 item
