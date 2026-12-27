@@ -667,7 +667,7 @@ and the kneel around the message).
   A movie runs by real time, its next frame shown when it is the nearest to the clock (`frame_due`,
   `platform/movie.c`): a tick a little early or late neither repeats a frame nor skips one.
 - **Cutscenes** are the C director's, cast from the characters' models: each character says
-  which it is (`cast-as`: Fiona at her spawn, Hewie as he joins and parts). `cutscene-start`
+  which it is (`cast-as`: Fiona and Hewie at their spawns). `cutscene-start`
   loads the room's scene and broadcasts `scene` on (Fiona is hands-off). The characters the scene
   casts (Cutscene_Cast: Character_Disable) wait - their own frames don't run (`scene-has? ( model
   -- flag )`): the scene's motion moves their models, their places following it (Fiona_FollowAnim);

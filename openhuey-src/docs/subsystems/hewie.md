@@ -27,8 +27,8 @@ Declared in `scripts/messages.fs`.
 
 | Message | Stack | Direction | Meaning |
 |---|---|---|---|
-| `join-fiona` | `( -- )` | in (the story; the console) | He comes into the game at her heel. He is spawned with the game but has no body until then. |
-| `part-from-fiona` | `( -- )` | in | He leaves the game (no body, not shown). |
+| `join-fiona` | `( -- )` | in (the story; the console) | He comes into the game at her heel (a loaded save, free play). He is spawned with the game but has no body until then, or until the story puts him in a room (`hewie-place`) and starts him (`activate`). The scenes find his model from his spawn on, in the game or not (`cast-as`; Cutscene_KindSlot). |
+| `part-from-fiona` | `( -- )` | in | He leaves the game (no body, not shown; still the scenes' to find). |
 | `fiona-doing` | `( mode sub cond -- )` | in (Fiona's broadcast, each frame) | What she is doing: her move mode, its part, her condition (2 down). The panic hears it too. |
 | `danger` | `( level -- )` | in (broadcast) | His mode's behaviour (calm / wary / tense) and his lists follow it. |
 | `panic` | `( stage level -- )` | in (broadcast) | Her panic at 4 or 5 may bring him to her, by his trust (in her room, or from off screen). |

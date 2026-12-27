@@ -3,7 +3,8 @@
  *   left half      a stick where the finger lands (walk); its place shown while held
  *   right half     the buttons, each showing what it does; a tap beside them is the action
  *                  a push there turns the view, while it is the one over her shoulder
- *   the paw        Hewie: a tap is R3 (stay / come), a push from it the right stick's gesture
+ *   the paw        Hewie: a tap calls him to her (the right stick pulled down), a push from it is the
+ *                  right stick's gesture that way; held still a moment, then let go: R3 (stay)
  *
  * Playing is what is taken to go on: the play buttons are there unless a screen of the game's says,
  * each frame it is up, which of its own buttons it answers to (touch_menu). (Up to v0.4 the

@@ -27,7 +27,7 @@ create heel-at /vec allot
 \ O_HEW / O_HEG / O_HED, each with its _000 textures - and in it the n-th by how far the story has
 \ come (the progress' flags the game over's music goes by too: the latest set wins); his event keys
 \ HEW_00n's. Chosen as his files load: a game started or loaded (afresh: DogModel), and the 0xB7.
-\ His place, his showing and who he is to the scenes kept
+\ His place and his showing kept
 : stage-coat ( -- n )
     over-music-e story-flag? if  4 exit  then  over-music-d story-flag? if  3 exit  then
     over-music-c story-flag? if  2 exit  then  over-music-b story-flag? if  1 exit  then  0 ;
@@ -43,7 +43,7 @@ create coat-name 16 allot   create coat-keys 16 allot
     dup his-model !  s" motions-hewie" motion-table
     model  0 coat-set stage-coat coat-keys numbered  actor-markers   \ (his keys: HEW's)
     shown him-model act.visible l!
-    along? if  1 model cast-as  then ;
+    1 model cast-as ;
 
 : place-on ( room tri -- )   \ (Hewie_PlaceInRoom: triangle -1 is that room, on none; in another room
     over room-id <>  over 0< or if  0e 0e 0e  else  dup tri-center  then   \ only his triangle - its mesh isn't this one)
@@ -59,7 +59,7 @@ behaviour hewie-own
   on spawned ( -- )
       6 0 do  16 i cells his-skill + !  loop   \ (Hewie_LoadState: his skills at fetching, middling)
       s" O_HEW/HEW_000" actor-load dup his-model !  s" motions-hewie" motion-table   \ (his motion table: fades and flags)
-      0 him-model act.visible l!
+      0 him-model act.visible l!  1 his-model @ cast-as   \ (who he is to the scenes, from the start)
       2.5e 5e body-size  hewie-floor body-mask!  body-off
       fiona-id his-fiona !
       self subscribe tick  self subscribe leaving-room  self subscribe arrived  self subscribe write-save
@@ -69,8 +69,8 @@ behaviour hewie-own
       -1 his-heard-src !  0 hewie-noise acoustics-id send listen   \ (Character_Hearing: any noise but his own)
       #creatures 0 do  -1 i cells cr-ids + !  100 i cells cr-ages + !  loop  -1 his-meet ! ;   \ (no meeting asked)
   on game-loaded ( -- )  0 dress ;   \ (a game loaded: his files loaded afresh, DogModel's)
-  on join-fiona ( -- )  fiona-id his-fiona !  room-id fiona-room !  join  1 his-model @ cast-as ;
-  on part-from-fiona ( -- )  part  1 -1 cast-as ;
+  on join-fiona ( -- )  fiona-id his-fiona !  room-id fiona-room !  join ;
+  on part-from-fiona ( -- )  part ;   \ (the scenes still find him: Cutscene_KindSlot goes by the ids, in the game or not)
   on hewie-costume ( kind -- )  dress ;
   on partner-interrupted ( -- )  along? his-busy @ 0= and if  to-default  then ;   \ (Hewie_BackToIdle)
   on hewie-yelp ( time anim -- )  his-yelp-anim !  dup 0< if  drop  else  his-yelp !  then ;   \ (the story's 0x77: Hewie_SetAnim)
@@ -97,7 +97,7 @@ behaviour hewie-own
   on set-hp ( n -- )  0 max 100 min hp! ;                 \ (a room's command: +0x14C8 put back)
   on hewie-skills ( s0 s1 s2 s3 s4 s5 -- )  0 5 do  i cells his-skill + !  -1 +loop ;
   on hewie-met ( m0 m1 m2 m3 -- )  0 3 do  i cells his-met + !  -1 +loop ;
-  on on-triangle ( tri -- )  self body? if  room-id swap  self body-pos body-place  else  drop  then ;
+  on on-triangle ( tri -- )  self body? if  0 away!  room-id swap  self body-pos body-place  else  drop  then ;
   on place ( x y z yaw -- )   \ (the story puts him)
       along? 0= if  2drop 2drop exit  then
       >r cells>xyz  his-place  r> cell>f his-yaw!  rest-anim placed-at-rest  model actor-settle ;
@@ -143,7 +143,7 @@ behaviour hewie-own
       cells>xyz  his-scent vec!  1 his-smells ! ;
   on hewie-place ( room tri side -- )   \ (his +0x64, Hewie_PlaceInRoom: his default action in this room or another -
       \ before 0.2.42 only in this one: placed elsewhere he kept what he was about, a way after her that dragged him back)
-      his-way !  place-on  to-default ;
+      his-way !  over room-id = if  0 away!  then  place-on  to-default ;   \ (put in her room: seen at once, a script having him or not)
   on to-exit ( exit -- )  his-door ! ;   \ (the story's char-to-exit, Character_ChooseExit: the exit he came in by)
   on hewie-restart ( -- )  along? if  start-afresh  then ;   \ (the run's clock: Hewie_Restart)
   on camera-cut ( -- )  -1 his-cam-cut ! ;
@@ -151,7 +151,13 @@ behaviour hewie-own
   on hewie-stay ( -- )  300 his-pet-time ! ;
   on noclip ( on -- )  0<> 1 and his-2b ! ;
   on aside ( on -- )  dup his-busy @ 0= and if  drop exit  then  0<> 1 and his-2d ! ;   \ (set only while a script has him: its end clears it)
-  on activate ( -- )  0 his-2b !  0 his-2d !  0 his-stay !  100 hp!  hewie-played? if  start-afresh  then ;   \ (+0xF3588 cleared too)   \ (the story's 0x15, Hewie_Activate: afresh, at full health - in the run, played: Hewie_StartScene)
+  \ the story's 0x15 (Hewie_Activate): afresh, at full health - in the run, played: Hewie_StartScene. In a new
+  \ game this is what gives him his mind (his mood's behaviour, st-calm): sent off as it starts, he is only put
+  \ in a room and activated - `join-fiona` is a loaded save's. A script that has him keeps him.
+  on activate ( -- )
+      0 his-2b !  0 his-2d !  0 his-stay !
+      hewie-played? if  100 hp!  start-afresh exit  then
+      his-busy @  fresh  dup his-busy !  if  choose-act 0 set-action  then ;
   on characters-still ( on -- )  his-held-still ! ;   \ (OpenHuey's: a reading on the dimmed screen)
   on tick ( -- )   \ (a scene having him - Character_Disable - his frame waits: the scene moves his model)
       along? his-held-still @ 0= and  flag-names:panic-starting facts:state-flag? 0= and if  model scene-has? dup his-in-cast !  if  tell-doing  else  frame  then  else  tell-doing  then
@@ -178,7 +184,8 @@ behaviour hewie-own
       if  sender send meet-on  tell-doing  else  sender send meet-refused  then ;
   on meet-off ( -- )  -1 his-meet ! ;
   \ the story's moves (H4: Hewie_Requests)
-  on scripted ( on -- )  along? if  dup if  interrupted  then  his-busy !  else  drop  then ;
+  on scripted ( on -- )   \ (held before he is in the game too: the attack lesson takes him, then puts him in the room)
+      dup along? and if  interrupted  then  his-busy ! ;
   on scripted-move ( kind a b x y z yaw -- )
       along? 0= if  2drop 2drop 2drop drop exit  then
       cell>f his-to-yaw f!  cells>xyz his-to vec!

@@ -46,6 +46,13 @@ The rooms were made for fixed cameras, so this view fills in what they lack: a f
 and black doorways while a door is open. Some rooms may still show gaps. The way the sky is drawn is
 new in 0.15 and was only tried in a test room, not yet in the game itself.
 
+### Hewie
+
+The paw button is yours to command him with: tap to call him, or hold for half a second (a sitting
+dog appears) and let go to make him stay. Push it up to send him ahead, right to praise, left to
+scold. In a new game he was missing from the cutscenes and ignored every command until a save was
+loaded; 0.16 fixes that, so far tried only with a stand-in model in a test room.
+
 If something looks wrong, open **Settings > Save to Download** and attach that log to an issue.
 Have a look through it first: it names the folder your disc image is in.
 

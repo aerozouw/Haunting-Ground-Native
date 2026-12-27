@@ -198,6 +198,14 @@ add_executable(model-check tests/model_check.c)
 target_link_libraries(model-check PRIVATE hgadata)
 add_test(NAME model_check COMMAND model-check "${DEFAULT_DATA}")
 set_tests_properties(model_check PROPERTIES SKIP_RETURN_CODE 77)
+# the touch controls' paw: a tap, a hold and a push from it (touch.c itself; what it draws with is
+# left out by the linker, unused)
+if(NOT MSVC AND NOT APPLE)
+    add_executable(touch-check tests/touch_check.c)
+    target_compile_options(touch-check PRIVATE -ffunction-sections)
+    target_link_libraries(touch-check PRIVATE hgadata "-Wl,--gc-sections")
+    add_test(NAME touch_check COMMAND touch-check)
+endif()
 # the mods menu: a copy of the sample mods as the mods folder - driven, saved, then read again
 add_test(NAME mods_menu_folder COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/examples/mods"
     "${CMAKE_CURRENT_BINARY_DIR}/mods-menu.scratch")

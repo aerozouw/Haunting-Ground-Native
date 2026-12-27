@@ -135,6 +135,7 @@ static int icon_of(const TouchButton *b) {
 #define STILL 0.025f         /* (no further: a tap, where a push turns the view) */
 #define FAN 0.19f            /* (Hewie's commands: this far from the paw) */
 #define TAP_NS 300000000ull
+#define STAY_NS 500000000ull   /* (the paw held still this long: stay, not come) */
 
 enum { FREE, STICK, BUTTON, COMMAND, LOOSE };
 
@@ -190,6 +191,14 @@ static int way_of(const Finger *f) {
         return -1;
     }
     return fabsf(dx) > fabsf(dy) ? (dx > 0.0f ? 2 : 3) : (dy > 0.0f ? 1 : 0);
+}
+
+/* what a finger on the paw tells Hewie, let go now: a gesture by its push; else to come, or held to stay */
+static bool staying(const Finger *f) { return way_of(f) < 0 && SDL_GetTicksNS() - f->at >= STAY_NS; }
+static SDL_Scancode told_hewie(const Finger *f) {
+    const int way = way_of(f);
+
+    return way >= 0 ? kCommands[way].key : staying(f) ? SDL_SCANCODE_F : SDL_SCANCODE_K;
 }
 
 static Finger *finger_of(SDL_FingerID id) {
@@ -254,11 +263,10 @@ void touch_event(const SDL_Event *e, Input *in) {
     f->x = x;
     f->y = y;
     if (e->type == SDL_EVENT_FINGER_UP) {
-        const int way = way_of(f);
         SDL_Scancode k = SDL_SCANCODE_UNKNOWN;
 
         if (f->kind == COMMAND) {
-            k = way < 0 ? SDL_SCANCODE_F : kCommands[way].key;
+            k = told_hewie(f);
         } else if (f->kind == LOOSE && where() == IN_PLAY && SDL_GetTicksNS() - f->at < TAP_NS &&
                    hypotf(x - f->x0, y - f->y0) < (gRender.third_person ? STILL : SWIPE)) {
             k = SDL_SCANCODE_C;
@@ -415,14 +423,16 @@ void touch_draw(int w, int h) {
     for (i = 0; i < NBUTTONS; i++) {
         const TouchButton *b = &kButtons[i];
         float x = button_x(b) * u, y = b->y * u, r = b->r * u;
-        const int which = icon_of(b);
-        int down = 0;
+        int which = icon_of(b), down = 0;
 
         if (!there(b)) {
             continue;
         }
         for (k = 0; k < 10; k++) {
             down |= (sFinger[k].kind == BUTTON || sFinger[k].kind == COMMAND) && sFinger[k].button == i;
+        }
+        if (b->icon == ICON_PAW && commanding != NULL && staying(commanding)) {
+            which = ICON_SIT;
         }
         button(which, x, y, r, down, (b->icon == ICON_HAND && sNear.left > 0 && sNear.what != NEAR_NOTHING) || (b->icon == ICON_VIEW && gRender.third_person), down ? 1 : faint);
     }
